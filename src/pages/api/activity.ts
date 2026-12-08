@@ -1,13 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId, getUsersByIds } from "@/lib/database";
+import { displayName, getApiSession, getUsersByIds } from "@/lib/database";
 
-export const GET: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const { data } = await supabase
     .from("activity_log")
@@ -18,16 +17,14 @@ export const GET: APIRoute = async ({ request, cookies }) => {
       actor_id,
       event_type,
       payload,
-      actor:users ( full_name, username, email ),
+      actor:users ( full_name, username ),
       groups ( group_name )
     `)
     .order("created_at", { ascending: false })
     .limit(50);
 
   const activities = (data ?? []).map((a: any) => {
-    const actor = a.actor
-      ? a.actor.full_name || a.actor.username || (a.actor.email ? a.actor.email.split("@")[0] : "User")
-      : "User";
+    const actor = displayName(a.actor);
     const group = a.groups?.group_name ?? null;
     const p = a.payload ?? {};
 

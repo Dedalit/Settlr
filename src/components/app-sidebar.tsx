@@ -16,6 +16,15 @@ import {
 } from "@/components/ui/sidebar"
 import { LayoutDashboardIcon, ActivityIcon, ReceiptIcon, UsersIcon, FolderOpenIcon, Pin } from "lucide-react"
 
+type FriendsPayload = {
+  friends: { id: string | number; name: string; avatar?: string | null }[]
+  requests: unknown[]
+}
+
+type GroupsPayload = {
+  groups: { id: string | number; name: string; image_url?: string | null }[]
+}
+
 const staticLinks: NavLink[] = [
   { title: "Dashboard", url: "/dashboard", icon: <LayoutDashboardIcon /> },
   { title: "Recent Activity", url: "/dashboard/activity", icon: <ActivityIcon /> },
@@ -60,49 +69,39 @@ export function AppSidebar({ pathname, user, ...props }: React.ComponentProps<ty
   const [notifCount, setNotifCount] = React.useState(0)
 
   React.useEffect(() => {
-    let mounted = true
-    Promise.all([
-      fetch("/api/friends").then((r) => r.json()),
-      fetch("/api/groups").then((r) => r.json()),
-    ])
-      .then(([friendsData, groupsData]) => {
-        if (!mounted) return
-        const loadedFriends: PinMoreItem[] = (friendsData.friends ?? []).map((f: any) => ({
-          id: String(f.id),
-          name: f.name,
-          image: f.avatar ?? undefined,
-        }))
-        const loadedGroups: PinMoreItem[] = (groupsData.groups ?? []).map((g: any) => ({
-          id: String(g.id),
-          name: g.name,
-          image: g.image_url ?? undefined,
-        }))
-        setFriends(loadedFriends)
-        setGroups(loadedGroups)
-      })
-      .catch(() => {})
-    return () => {
-      mounted = false
-    }
-  }, [])
+    const controller = new AbortController()
+    const { signal } = controller
 
-  React.useEffect(() => {
-    let mounted = true
-    Promise.all([
-      fetch("/api/friends").then((r) => r.json()),
-      fetch("/api/groups/invites").then((r) => r.json()),
-      fetch("/api/notifications").then((r) => r.json()),
-    ])
-      .then(([friendsData, invitesData, notifData]) => {
-        if (!mounted) return
-        setFriendRequestCount(friendsData.requests?.length ?? 0)
-        setGroupInviteCount(invitesData.invites?.length ?? 0)
-        setNotifCount(notifData.unread ?? 0)
-      })
-      .catch(() => {})
-    return () => {
-      mounted = false
+    async function load<T>(url: string, onLoad: (data: T) => void) {
+      try {
+        const response = await fetch(url, { signal })
+        if (!response.ok) return
+        const data = await response.json()
+        if (!signal.aborted) onLoad(data)
+      } catch {
+        // Keep this section's defaults if its request fails or is aborted.
+      }
     }
+
+    void load<FriendsPayload>("/api/friends", ({ friends, requests }) => {
+      setFriends((friends ?? []).map((friend) => ({
+        id: String(friend.id),
+        name: friend.name,
+        image: friend.avatar ?? undefined,
+      })))
+      setFriendRequestCount(requests?.length ?? 0)
+    })
+    void load<GroupsPayload>("/api/groups", ({ groups }) => {
+      setGroups((groups ?? []).map((group) => ({
+        id: String(group.id),
+        name: group.name,
+        image: group.image_url ?? undefined,
+      })))
+    })
+    void load<{ invites: unknown[] }>("/api/groups/invites", ({ invites }) => setGroupInviteCount(invites?.length ?? 0))
+    void load<{ unread: number }>("/api/notifications", ({ unread }) => setNotifCount(unread ?? 0))
+
+    return () => controller.abort()
   }, [])
 
   const friendSubItems: NavSubItem[] = [

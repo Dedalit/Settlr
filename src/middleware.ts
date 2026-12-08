@@ -39,7 +39,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return redirect(`/auth/signin?redirect=${encodeURIComponent(pathname)}`);
   }
 
-  (context.locals as any).user = user;
+  context.locals.user = user;
+  context.locals.supabase = supabase;
 
   const response = await next();
   response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");

@@ -1,13 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/database";
+import { getApiSession } from "@/lib/database";
 
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const POST: APIRoute = async ({ request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   let body: any;
   try {

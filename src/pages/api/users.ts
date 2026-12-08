@@ -1,32 +1,35 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/database";
+import { displayName, getApiSession } from "@/lib/database";
 
-export const GET: APIRoute = async ({ request, cookies, url }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ url, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const q = (url.searchParams.get("q") ?? "").trim();
   if (!q) return new Response(JSON.stringify({ users: [] }));
 
-  const like = `%${q}%`;
-  const { data } = await supabase
-    .from("users")
-    .select("id, full_name, username, email, avatar_url")
-    .neq("id", me)
-    .or(`full_name.ilike.${like},username.ilike.${like},email.ilike.${like}`)
-    .limit(10);
+  // Quoted so that commas, parentheses and quotes in the search text can't change the filter.
+  const like = `"%${q.replace(/[\\"]/g, "\\$&")}%"`;
+  const [{ data: nameMatches }, { data: emailMatchId }, { data: friendships }] = await Promise.all([
+    supabase
+      .from("users")
+      .select("id, full_name, username, avatar_url")
+      .neq("id", me)
+      .or(`full_name.ilike.${like},username.ilike.${like}`)
+      .limit(10),
+    // Emails only match as a complete address. If the lookup fails, the name search still counts.
+    /^\S+@\S+$/.test(q) ? supabase.rpc("find_user_id_by_email", { p_email: q }) : { data: null },
+    supabase
+      .from("friendships")
+      .select("user_id_1, user_id_2, status")
+      .or(`user_id_1.eq.${me},user_id_2.eq.${me}`),
+  ]);
 
   let excluded = new Set<number>();
   let requestSent = new Set<number>();
-  const { data: friendships } = await supabase
-    .from("friendships")
-    .select("user_id_1, user_id_2, status")
-    .or(`user_id_1.eq.${me},user_id_2.eq.${me}`);
-
   for (const f of friendships ?? []) {
     const other = f.user_id_1 === me ? f.user_id_2 : f.user_id_1;
     if (f.status === "accepted") {
@@ -37,14 +40,29 @@ export const GET: APIRoute = async ({ request, cookies, url }) => {
     }
   }
 
-  const users = (data ?? [])
+  const matches = nameMatches ?? [];
+  if (
+    emailMatchId != null &&
+    emailMatchId !== me &&
+    !excluded.has(emailMatchId) &&
+    !matches.some((u) => u.id === emailMatchId)
+  ) {
+    const { data: emailMatch } = await supabase
+      .from("users")
+      .select("id, full_name, username, avatar_url")
+      .eq("id", emailMatchId)
+      .maybeSingle();
+    if (emailMatch) matches.unshift(emailMatch);
+  }
+
+  const users = matches
     .filter((u) => !excluded.has(u.id))
+    .slice(0, 10)
     .map((u) => ({
       id: u.id,
-      name: u.full_name || u.username || (u.email ? u.email.split("@")[0] : "User"),
+      name: displayName(u),
       username: u.username,
       avatar: u.avatar_url,
-      email: u.email,
       requestSent: requestSent.has(u.id),
     }));
 
