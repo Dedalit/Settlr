@@ -9,7 +9,7 @@ import {
   fetchGroupExpenses,
   fetchGroupSettlements,
   computeUserGroupBalance,
-  computeGroupBalances,
+  computeGroupBalancesFromData,
   computePairwiseFromData,
   logActivity,
   getUserName,
@@ -29,21 +29,22 @@ export const GET: APIRoute = async ({ params, locals }) => {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const { data: groupRow } = await supabase
-    .from("groups")
-    .select("id, group_name, image_url, type, created_at, created_by")
-    .eq("id", groupId)
-    .single();
+  const [{ data: groupRow }, memberIds, expenses, settlementList] = await Promise.all([
+    supabase
+      .from("groups")
+      .select("id, group_name, image_url, type, created_at, created_by")
+      .eq("id", groupId)
+      .single(),
+    getGroupMemberIds(supabase, groupId),
+    fetchGroupExpenses(supabase, groupId),
+    fetchGroupSettlements(supabase, groupId),
+  ]);
   if (!groupRow) {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const memberIds = await getGroupMemberIds(supabase, groupId);
   const users = await getUsersByIds(supabase, memberIds);
-  const balances = await computeGroupBalances(supabase, groupId);
-
-  const expenses = await fetchGroupExpenses(supabase, groupId);
-  const settlementList = await fetchGroupSettlements(supabase, groupId);
+  const balances = computeGroupBalancesFromData(expenses, settlementList);
 
   const members = memberIds.map((id) => {
     const u = users.get(id);

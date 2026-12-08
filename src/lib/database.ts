@@ -234,9 +234,7 @@ export async function computeUserGroupBalance(supabase: SupabaseClient, userId: 
   return Math.round(balance * 100) / 100;
 }
 
-export async function computeGroupBalances(supabase: SupabaseClient, groupId: number): Promise<Map<number, number>> {
-  const expenses = await fetchGroupExpenses(supabase, groupId);
-  const settlements = await fetchGroupSettlements(supabase, groupId);
+export function computeGroupBalancesFromData(expenses: any[], settlements: any[]): Map<number, number> {
   const balances = new Map<number, number>();
   const add = (id: number, v: number) => balances.set(id, Math.round(((balances.get(id) ?? 0) + v) * 100) / 100);
   for (const e of expenses) {
