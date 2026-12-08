@@ -16,6 +16,11 @@ export function createClient({
         supabaseUrl,
         supabasePublishableKey,
         {
+            // Merged over the library defaults (path, sameSite, maxAge).
+            cookieOptions: {
+                httpOnly: true,
+                secure: new URL(request.url).protocol === "https:",
+            },
             cookies: {
                 getAll() {
                     const cookieHeader = request.headers.get("Cookie") ?? "";
