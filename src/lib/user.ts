@@ -4,17 +4,15 @@ export async function getServerUser({ user, supabase }: App.Locals) {
   // Fetch the authoritative profile from public.users
   let dbFullName: string | null = null
   let dbUsername: string | null = null
-  let dbEmail: string | null = null
   let dbAvatar: string | null = null
   const { data: profile } = await supabase
     .from('users')
-    .select('full_name, username, email, avatar_url')
+    .select('full_name, username, avatar_url')
     .eq('auth_id', user.id)
     .single()
   if (profile) {
     dbFullName = profile.full_name || null
     dbUsername = profile.username || null
-    dbEmail = profile.email || null
     dbAvatar = profile.avatar_url || null
   }
 
@@ -22,7 +20,7 @@ export async function getServerUser({ user, supabase }: App.Locals) {
   const firstName = user.user_metadata?.first_name || ''
   const lastName = user.user_metadata?.last_name || ''
   const metaFullName = `${firstName} ${lastName}`.trim()
-  const email = dbEmail || user.email || ''
+  const email = user.email || ''
   const usernameFromEmail = email.split('@')[0]
 
   // The display name is the full name, with username as fallback

@@ -4,7 +4,14 @@ export interface UserRef {
   id: number;
   name: string;
   avatar: string | null;
-  email: string | null;
+}
+
+// Signed-in users can't read users.email or users.phone, so names never fall back to the email.
+export function displayName(
+  user: { full_name: string | null; username: string | null } | null | undefined,
+  fallback = "User"
+): string {
+  return user?.full_name || user?.username || fallback;
 }
 
 // Middleware has already verified the session, so only the numeric profile id is looked up here.
@@ -20,14 +27,13 @@ export async function getUsersByIds(supabase: SupabaseClient, ids: number[]): Pr
   if (ids.length === 0) return map;
   const { data } = await supabase
     .from("users")
-    .select("id, full_name, username, email, avatar_url")
+    .select("id, full_name, username, avatar_url")
     .in("id", ids);
   for (const row of data ?? []) {
     map.set(row.id, {
       id: row.id,
-      name: row.full_name || row.username || (row.email ? row.email.split("@")[0] : "User"),
+      name: displayName(row),
       avatar: row.avatar_url,
-      email: row.email,
     });
   }
   return map;
@@ -202,11 +208,10 @@ export async function findDirectGroup(supabase: SupabaseClient, me: number, frie
 export async function getUserName(supabase: SupabaseClient, userId: number): Promise<string> {
   const { data } = await supabase
     .from("users")
-    .select("full_name, username, email")
+    .select("full_name, username")
     .eq("id", userId)
     .single();
-  if (!data) return "User";
-  return data.full_name || data.username || (data.email ? data.email.split("@")[0] : "User");
+  return displayName(data);
 }
 
 // log an event to activity_log as the given actor

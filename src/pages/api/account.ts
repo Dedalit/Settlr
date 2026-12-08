@@ -10,7 +10,7 @@ export const GET: APIRoute = async ({ locals }) => {
 
   const { data: user } = await supabase
     .from("users")
-    .select("id, full_name, username, email, phone, avatar_url")
+    .select("id, full_name, username, avatar_url")
     .eq("id", me)
     .single();
 
@@ -25,8 +25,8 @@ export const GET: APIRoute = async ({ locals }) => {
         id: user.id,
         full_name: user.full_name,
         username: user.username,
-        email: user.email || session.user.email || "",
-        phone: user.phone,
+        email: session.user.email || "",
+        phone: session.user.user_metadata?.phone || null,
         avatar_url: user.avatar_url,
       },
     })

@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, fetchUserExpenses, getBalanceTotals } from "@/lib/database";
+import { displayName, getApiSession, fetchUserExpenses, getBalanceTotals } from "@/lib/database";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
@@ -32,10 +32,10 @@ export const GET: APIRoute = async ({ locals }) => {
   const names = new Map<number, string>();
   const { data: userRows } = await supabase
     .from("users")
-    .select("id, full_name, username, email")
+    .select("id, full_name, username")
     .in("id", [...involvedIds]);
   for (const u of userRows ?? []) {
-    names.set(u.id, u.full_name || u.username || (u.email ? u.email.split("@")[0] : "User"));
+    names.set(u.id, displayName(u));
   }
 
   const transactions: any[] = [];

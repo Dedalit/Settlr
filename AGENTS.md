@@ -47,7 +47,7 @@ No lint, typecheck, or test commands exist. `pnpm build` is the only verificatio
 - **React 19** — `.tsx` islands hydrated with `client:load`; `.astro` files are server-only
 - **Tailwind CSS v4** — via `@tailwindcss/vite` plugin (not PostCSS); gradients use v4 syntax `bg-linear-to-*` (NOT v3's `bg-gradient-to-*`)
 - **shadcn/ui** — built on **Base UI** (not Radix); components in `src/components/ui/`
-- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax)
+- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax, Secure on https; set in `src/lib/supabase.ts`)
 - **pnpm** — package manager; a stale `package-lock.json` exists, ignore it
 - **Node >= 22.23.4** required
 
@@ -152,6 +152,10 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 `supabase/config.toml` — ports 54321–54324. Run `supabase start`. Auth email confirmations disabled locally; emails go to Inbucket at `http://127.0.0.1:54324`. Config references `./seed.sql` but that file doesn't exist yet.
 
 `supabase/migrations/` — starts with the December 2026 changes; earlier migrations and the original tables exist only in the hosted project, so `supabase start` doesn't recreate the full schema. There is one hosted project and no staging branch: migrations go straight to production. Apply a migration before deploying code that needs it.
+
+`supabase/pending/` — migrations that must wait for a deploy. `hide_user_contact_details.sql` removes the signed-in role's access to `users.email` and `users.phone`; apply it once the code that stopped reading those columns is live, then move it to `supabase/migrations/`.
+
+**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
 
 ## Known quirks
 

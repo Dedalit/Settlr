@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, getUsersByIds } from "@/lib/database";
+import { displayName, getApiSession, getUsersByIds } from "@/lib/database";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
@@ -17,16 +17,14 @@ export const GET: APIRoute = async ({ locals }) => {
       actor_id,
       event_type,
       payload,
-      actor:users ( full_name, username, email ),
+      actor:users ( full_name, username ),
       groups ( group_name )
     `)
     .order("created_at", { ascending: false })
     .limit(50);
 
   const activities = (data ?? []).map((a: any) => {
-    const actor = a.actor
-      ? a.actor.full_name || a.actor.username || (a.actor.email ? a.actor.email.split("@")[0] : "User")
-      : "User";
+    const actor = displayName(a.actor);
     const group = a.groups?.group_name ?? null;
     const p = a.payload ?? {};
 

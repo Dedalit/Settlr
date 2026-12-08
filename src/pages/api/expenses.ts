@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import {
+  displayName,
   getApiSession,
   isGroupMember,
   getGroupMemberIds,
@@ -57,10 +58,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (directGroupId) {
         groupId = directGroupId;
       } else {
-        const { data: friendRow } = await supabase.from("users").select("full_name, username, email").eq("id", friendId).single();
-        const friendName = friendRow
-          ? friendRow.full_name || friendRow.username || (friendRow.email ? friendRow.email.split("@")[0] : "Friend")
-          : "Friend";
+        const { data: friendRow } = await supabase.from("users").select("full_name, username").eq("id", friendId).single();
+        const friendName = displayName(friendRow, "Friend");
         const myName = await getUserName(supabase, me);
         const { data: newGroup } = await supabase
           .from("groups")

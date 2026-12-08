@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, getBalanceTotals, getSpendingSummary } from "@/lib/database";
+import { displayName, getApiSession, getBalanceTotals, getSpendingSummary } from "@/lib/database";
 
 const WEEKDAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
 const MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
@@ -18,7 +18,7 @@ export const GET: APIRoute = async ({ locals }) => {
     getSpendingSummary(supabase),
     supabase
       .from("activity_log")
-      .select(`id, created_at, actor_id, event_type, payload, actor:users ( full_name, username, email )`)
+      .select(`id, created_at, actor_id, event_type, payload, actor:users ( full_name, username )`)
       .order("created_at", { ascending: false })
       .limit(5),
   ]);
@@ -41,9 +41,7 @@ export const GET: APIRoute = async ({ locals }) => {
 
   // ---- recent activity ----
   const recentActivity = log.map((a: any) => {
-    const actor = a.actor
-      ? a.actor.full_name || a.actor.username || (a.actor.email ? a.actor.email.split("@")[0] : "User")
-      : "User";
+    const actor = displayName(a.actor);
     const p = a.payload ?? {};
     let description = "";
     let kind = "owed";

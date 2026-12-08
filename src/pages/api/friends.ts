@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, getFriendBalances } from "@/lib/database";
+import { displayName, getApiSession, getFriendBalances } from "@/lib/database";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
@@ -27,15 +27,14 @@ export const GET: APIRoute = async ({ locals }) => {
   if (allIds.length > 0) {
     const { data } = await supabase
       .from("users")
-      .select("id, full_name, username, email, avatar_url")
+      .select("id, full_name, username, avatar_url")
       .in("id", allIds);
     for (const u of data ?? []) {
       users[u.id] = {
         id: u.id,
-        name: u.full_name || u.username || (u.email ? u.email.split("@")[0] : "User"),
+        name: displayName(u),
         username: u.username,
         avatar: u.avatar_url,
-        email: u.email,
       };
     }
   }
@@ -60,7 +59,6 @@ export const GET: APIRoute = async ({ locals }) => {
       name: u?.name ?? "User",
       username: u?.username ?? null,
       avatar: u?.avatar ?? null,
-      email: u?.email ?? null,
     };
   });
 
