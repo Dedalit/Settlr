@@ -220,8 +220,10 @@ export async function fetchSettlementsBetween(supabase: SupabaseClient, a: numbe
 
 // balance(group) for a single user: (paid) - (owed) + sent - received
 export async function computeUserGroupBalance(supabase: SupabaseClient, userId: number, groupId: number): Promise<number> {
-  const expenses = await fetchGroupExpenses(supabase, groupId);
-  const settlements = await fetchGroupSettlements(supabase, groupId);
+  const [expenses, settlements] = await Promise.all([
+    fetchGroupExpenses(supabase, groupId),
+    fetchGroupSettlements(supabase, groupId),
+  ]);
   let balance = 0;
   for (const e of expenses) {
     for (const p of e.paid_by ?? []) if (p.user_id === userId) balance += Number(p.tot_paid) || 0;

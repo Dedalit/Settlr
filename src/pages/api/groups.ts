@@ -14,13 +14,14 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
   const { supabase, me } = session;
 
-  const groupIds = await getUserGroupIds(supabase, me);
+  const [groupIds, { data: rows }] = await Promise.all([
+    getUserGroupIds(supabase, me),
+    supabase
+      .from("group_members")
+      .select(`group_id, groups ( id, group_name, image_url, type, created_at )`)
+      .eq("user_id", me),
+  ]);
   if (groupIds.length === 0) return new Response(JSON.stringify({ groups: [] }));
-
-  const { data: rows } = await supabase
-    .from("group_members")
-    .select(`group_id, groups ( id, group_name, image_url, type, created_at )`)
-    .eq("user_id", me);
 
   const groups: any[] = [];
   const idToGroup = new Map<number, any>();
@@ -41,10 +42,22 @@ export const GET: APIRoute = async ({ locals }) => {
     groups.push(idToGroup.get(g.id));
   }
 
-  const { data: expenses } = await supabase
-    .from("expenses")
-    .select("group_id, value_amout, created_at")
-    .in("group_id", groupIds);
+  const [{ data: expenses }, { data: settlements }, { data: members }, balances] = await Promise.all([
+    supabase
+      .from("expenses")
+      .select("group_id, value_amout, created_at")
+      .in("group_id", groupIds),
+    supabase
+      .from("settlements")
+      .select("group_id, created_at")
+      .in("group_id", groupIds),
+    supabase
+      .from("group_members")
+      .select("group_id")
+      .in("group_id", groupIds),
+    Promise.all(groups.map((g) => computeUserGroupBalance(supabase, me, g.id))),
+  ]);
+
   for (const e of expenses ?? []) {
     const g = idToGroup.get(e.group_id);
     if (!g) continue;
@@ -52,10 +65,6 @@ export const GET: APIRoute = async ({ locals }) => {
     if (!g.lastActive || new Date(e.created_at) > new Date(g.lastActive)) g.lastActive = e.created_at;
   }
 
-  const { data: settlements } = await supabase
-    .from("settlements")
-    .select("group_id, created_at")
-    .in("group_id", groupIds);
   for (const s of settlements ?? []) {
     const g = idToGroup.get(s.group_id);
     if (!g) continue;
@@ -63,18 +72,14 @@ export const GET: APIRoute = async ({ locals }) => {
     if (!g.lastActive || new Date(s.created_at) > new Date(g.lastActive)) g.lastActive = s.created_at;
   }
 
-  const { data: members } = await supabase
-    .from("group_members")
-    .select("group_id")
-    .in("group_id", groupIds);
   for (const m of members ?? []) {
     const g = idToGroup.get(m.group_id);
     if (g) g.members += 1;
   }
 
-  for (const g of groups) {
-    g.balance = await computeUserGroupBalance(supabase, me, g.id);
-  }
+  groups.forEach((g, i) => {
+    g.balance = balances[i];
+  });
 
   return new Response(JSON.stringify({ groups }));
 };
