@@ -13,27 +13,29 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
   const { supabase, me } = session;
 
-  const groupIds = await getUserGroupIds(supabase, me);
-  let expenses: any[] = [];
-  if (groupIds.length > 0) {
+  const loadExpenses = async (): Promise<any[]> => {
+    const groupIds = await getUserGroupIds(supabase, me);
+    if (groupIds.length === 0) return [];
     const { data } = await supabase
       .from("expenses")
       .select("id, group_id, category, value_amout, created_at, created_by, paid_by ( user_id, tot_paid ), expense_split ( user_id, amount_owed )")
       .in("group_id", groupIds);
-    expenses = data ?? [];
-  }
+    return data ?? [];
+  };
 
-  const { data: allSettlements } = await supabase
-    .from("settlements")
-    .select("id, created_at, payer_id, payee_id, amount")
-    .or(`payer_id.eq.${me},payee_id.eq.${me}`);
+  const [expenses, { data: allSettlements }, { data: logRows }] = await Promise.all([
+    loadExpenses(),
+    supabase
+      .from("settlements")
+      .select("id, created_at, payer_id, payee_id, amount")
+      .or(`payer_id.eq.${me},payee_id.eq.${me}`),
+    supabase
+      .from("activity_log")
+      .select(`id, created_at, actor_id, event_type, payload, actor:users ( full_name, username, email )`)
+      .order("created_at", { ascending: false })
+      .limit(5),
+  ]);
   const settlements = allSettlements ?? [];
-
-  const { data: logRows } = await supabase
-    .from("activity_log")
-    .select(`id, created_at, actor_id, event_type, payload, actor:users ( full_name, username, email )`)
-    .order("created_at", { ascending: false })
-    .limit(5);
   const log = logRows ?? [];
 
   // ---- stats ----
