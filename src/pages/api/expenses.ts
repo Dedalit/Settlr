@@ -53,8 +53,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return new Response(JSON.stringify({ success: false, message: "Invalid friend" }), { status: 400 });
     }
     if (!Number.isFinite(groupId)) {
-      groupId = await findDirectGroup(supabase, me, friendId);
-      if (!groupId) {
+      const directGroupId = await findDirectGroup(supabase, me, friendId);
+      if (directGroupId) {
+        groupId = directGroupId;
+      } else {
         const { data: friendRow } = await supabase.from("users").select("full_name, username, email").eq("id", friendId).single();
         const friendName = friendRow
           ? friendRow.full_name || friendRow.username || (friendRow.email ? friendRow.email.split("@")[0] : "Friend")

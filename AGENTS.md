@@ -132,7 +132,9 @@ Password reset flow: `forgot-password` (enter email) → API sends link → `upd
 
 `src/lib/user.ts` — `getServerUser(Astro.locals)` reads the profile of the user middleware already verified and returns `{ name, email, avatar }` (or `null`).
 
-`src/lib/database.ts` — DB helpers (`createExpenseTransaction`, `getRecentActivities`, `getUserGroups`). These reveal the actual table schema: `expenses` (note the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`.
+`src/lib/database.ts` — DB helpers for the API handlers. Table notes: `expenses` (the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`, `settlements`.
+
+**Balances and totals come from Postgres functions** (`get_friend_balances`, `get_group_balances`, `get_group_summaries`, `get_balance_totals`, `get_spending_summary`), called through the typed wrappers in `database.ts`. Don't add up money from downloaded rows: the API returns at most 1,000 rows per query, so totals would silently be wrong. The wrappers throw on failure so an error becomes a 500 instead of a zero balance. The functions are `security invoker`, so RLS applies, and only `authenticated` may call them.
 
 ## Components
 
@@ -148,6 +150,8 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 ## Supabase local dev
 
 `supabase/config.toml` — ports 54321–54324. Run `supabase start`. Auth email confirmations disabled locally; emails go to Inbucket at `http://127.0.0.1:54324`. Config references `./seed.sql` but that file doesn't exist yet.
+
+`supabase/migrations/` — starts with the December 2026 changes; earlier migrations and the original tables exist only in the hosted project, so `supabase start` doesn't recreate the full schema. There is one hosted project and no staging branch: migrations go straight to production. Apply a migration before deploying code that needs it.
 
 ## Known quirks
 
