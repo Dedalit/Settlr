@@ -130,11 +130,12 @@ export async function getUserGroups(supabase: SupabaseClient, userId: number) {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-export async function getCurrentUserId(supabase: SupabaseClient): Promise<number | null> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
+// Middleware has already verified the session, so only the numeric profile id is looked up here.
+export async function getApiSession({ user, supabase }: App.Locals) {
+  if (!user || !supabase) return null;
   const { data } = await supabase.from("users").select("id").eq("auth_id", user.id).single();
-  return data?.id ?? null;
+  if (!data?.id) return null;
+  return { supabase, user, me: data.id as number };
 }
 
 export async function getUsersByIds(supabase: SupabaseClient, ids: number[]): Promise<Map<number, UserRef>> {

@@ -1,13 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/database";
+import { getApiSession } from "@/lib/database";
 
-export const GET: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const { data: user } = await supabase
     .from("users")
@@ -19,8 +18,6 @@ export const GET: APIRoute = async ({ request, cookies }) => {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const { data: { user: authUser } } = await supabase.auth.getUser();
-
   return new Response(
     JSON.stringify({
       success: true,
@@ -28,7 +25,7 @@ export const GET: APIRoute = async ({ request, cookies }) => {
         id: user.id,
         full_name: user.full_name,
         username: user.username,
-        email: user.email || authUser?.email || "",
+        email: user.email || session.user.email || "",
         phone: user.phone,
         avatar_url: user.avatar_url,
       },
@@ -36,10 +33,9 @@ export const GET: APIRoute = async ({ request, cookies }) => {
   );
 };
 
-export const PATCH: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const PATCH: APIRoute = async ({ request, locals }) => {
+  const { user, supabase } = locals;
+  if (!user || !supabase) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
 
   let body: any;
   try {

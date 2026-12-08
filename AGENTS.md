@@ -128,7 +128,7 @@ Password reset flow: `forgot-password` (enter email) → API sends link → `upd
 
 ## Supabase clients & data layer
 
-`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, API routes (`cookies` = `context.cookies`) and the public `auth/*` pages (`Astro.cookies`). Dashboard pages reuse the middleware's client through `Astro.locals` instead of creating another. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
+`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, Astro Actions, and the public `auth/*` pages and `api/auth/*` routes. Everything behind the middleware reuses its client through `locals` instead of creating another: dashboard pages via `getServerUser(Astro.locals)`, API handlers via `getApiSession(locals)` from `src/lib/database.ts`, which returns `{ supabase, user, me }` (`me` = numeric `users.id`) or `null` → respond 401. Don't call `auth.getUser()` again in a protected handler. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
 
 `src/lib/user.ts` — `getServerUser(Astro.locals)` reads the profile of the user middleware already verified and returns `{ name, email, avatar }` (or `null`).
 

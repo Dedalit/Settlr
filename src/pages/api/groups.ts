@@ -1,19 +1,18 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
 import {
-  getCurrentUserId,
+  getApiSession,
   getUserGroupIds,
   getUserName,
   computeUserGroupBalance,
   logActivity,
 } from "@/lib/database";
 
-export const GET: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupIds = await getUserGroupIds(supabase, me);
   if (groupIds.length === 0) return new Response(JSON.stringify({ groups: [] }));
@@ -80,10 +79,10 @@ export const GET: APIRoute = async ({ request, cookies }) => {
   return new Response(JSON.stringify({ groups }));
 };
 
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const POST: APIRoute = async ({ request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   let body: any;
   try {
