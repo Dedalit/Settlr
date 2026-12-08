@@ -49,7 +49,7 @@ No lint, typecheck, or test commands exist. `pnpm build` is the only verificatio
 - **shadcn/ui** — built on **Base UI** (not Radix); components in `src/components/ui/`
 - **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax)
 - **pnpm** — package manager; a stale `package-lock.json` exists, ignore it
-- **Node >= 22.12.0** required
+- **Node >= 22.23.4** required
 
 ## Path alias
 
