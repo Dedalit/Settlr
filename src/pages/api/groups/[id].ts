@@ -11,7 +11,6 @@ import {
   getGroupBalances,
   getGroupSummaries,
   logActivity,
-  getUserName,
 } from "@/lib/database";
 
 export const GET: APIRoute = async ({ params, locals }) => {
@@ -191,8 +190,7 @@ export const DELETE: APIRoute = async ({ params, locals }) => {
     return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
   }
 
-  const myName = await getUserName(supabase, me);
-  await logActivity(supabase, me, "member_removed", groupId, { name: myName });
-
+  // The database logs the departure (trigger group_members_log_departure): after leaving, the user is
+  // no longer allowed to write to this group's activity.
   return new Response(JSON.stringify({ success: true }));
 };

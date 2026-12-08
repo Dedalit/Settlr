@@ -155,7 +155,7 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 
 `supabase/pending/` — migrations that must wait for a deploy. `hide_user_contact_details.sql` removes the signed-in role's access to `users.email` and `users.phone`; apply it once the code that stopped reading those columns is live, then move it to `supabase/migrations/`.
 
-**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
+**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Settlements must match a real balance (`can_record_settlement()`) and can't be edited or deleted; only members can write to a group's activity; group creators can only add themselves and accepted friends; leaving a group is logged by a trigger, not by the API. Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
 
 ## Known quirks
 
