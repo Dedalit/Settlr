@@ -1,9 +1,7 @@
--- Hide email addresses and phone numbers from signed-in users.
+-- Remove the signed-in role's access to users.email and users.phone.
 --
--- The "Permetti lettura" policy lets every signed-in user read every row of public.users, so anyone
--- with an account could list everybody's contact details. Names, usernames and avatars stay readable.
--- The app takes the signed-in user's own email and phone from their verified session, and friend
--- search uses find_user_id_by_email().
+-- Both columns are empty since the stop_copying_contact_details migration. This makes sure they can't
+-- be read even if something fills them again. Names, usernames and avatars stay readable.
 --
 -- Apply this only AFTER the code that stopped selecting these columns is live. The previous version
 -- of the app reads users.email in most queries and would lose names and friend lists.
