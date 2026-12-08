@@ -90,7 +90,7 @@ Pages: `index.astro`, `404.astro`, `auth/{signin,signup,forgot-password,update-p
 Every `src/pages/dashboard/*.astro` follows the same shape (frontmatter → islands):
 
 ```astro
-const userData = await getServerUser({ request: Astro.request, cookies: Astro.cookies });
+const userData = await getServerUser(Astro.locals);
 if (!userData) return Astro.redirect('/auth/signin');
 <Layout>
   <DashboardLayout client:load user={userData}>
@@ -99,7 +99,7 @@ if (!userData) return Astro.redirect('/auth/signin');
 </Layout>
 ```
 
-The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). CAUTION: these page components currently render **hardcoded mock data**; only `nav-user.tsx` talks to Supabase so far.
+The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). Page components load their data from `/api/*` after hydration; no React island talks to Supabase directly. Recharts lives only in `dashboard-chart.tsx`, which `dashboard.tsx` loads with `React.lazy` — don't import `recharts` statically from a page component.
 
 ## Appearance & theming
 
@@ -117,7 +117,7 @@ Centralized in `src/middleware.ts` (runs in the Cloudflare Workers runtime):
 1. Public routes bypass check: `/`, `/about`, `/auth/*`, `/api/auth/*`, static assets (note: `/about` is in the public list but no such page exists yet)
 2. All other routes require a valid Supabase session via `supabase.auth.getUser()`
 3. Unauthenticated → redirect to `/auth/signin?redirect=<path>`
-4. Authenticated `user` attached to `context.locals.user`; responses get `Cache-Control: no-store`
+4. Verified `user` and the request's Supabase client attached to `context.locals.user` / `context.locals.supabase` (typed in `src/env.d.ts`, unset on public routes); responses get `Cache-Control: no-store`
 
 Two auth paths coexist (redundant):
 - **Astro Actions** (`src/actions/index.ts`) — `signUp`, `signIn`, `signOut`
@@ -128,11 +128,9 @@ Password reset flow: `forgot-password` (enter email) → API sends link → `upd
 
 ## Supabase clients & data layer
 
-`src/lib/supabase.ts` exports two clients:
-- `createClient({ request, cookies })` — server-side `@supabase/ssr` client for middleware, page frontmatter, API routes. `cookies` = `context.cookies` in middleware, `Astro.cookies` in pages/API routes.
-- `createBrowserSupabaseClient()` — client-side for React islands (used by `nav-user.tsx`).
+`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, API routes (`cookies` = `context.cookies`) and the public `auth/*` pages (`Astro.cookies`). Dashboard pages reuse the middleware's client through `Astro.locals` instead of creating another. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
 
-`src/lib/user.ts` — `getServerUser({ request, cookies })` resolves the session user to `{ name, email, avatar }` (or `null`); `formatServerUser(raw)` for already-fetched users.
+`src/lib/user.ts` — `getServerUser(Astro.locals)` reads the profile of the user middleware already verified and returns `{ name, email, avatar }` (or `null`).
 
 `src/lib/database.ts` — DB helpers (`createExpenseTransaction`, `getRecentActivities`, `getUserGroups`). These reveal the actual table schema: `expenses` (note the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`.
 

@@ -1,5 +1,4 @@
 import { createServerClient } from "@supabase/ssr";
-import { createClient as createBrowserClient } from "@supabase/supabase-js";
 import type { AstroCookies } from "astro";
 
 const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL;
@@ -33,15 +32,4 @@ export function createClient({
             },
         }
     );
-}
-
-// 2. Client per i componenti React (Browser-side) con persistenza attiva
-export function createBrowserSupabaseClient() {
-    return createBrowserClient(supabaseUrl, supabasePublishableKey, {
-        auth: {
-            persistSession: true,
-            autoRefreshToken: true,
-            detectSessionInUrl: true,
-        },
-    });
 }
