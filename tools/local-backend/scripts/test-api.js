@@ -236,6 +236,158 @@ try {
     assert.equal(Number((await q(`select created_by from settlements where client_id=$1`, [cid]))[0].created_by), 1);
   });
 
+  // ---------- ids and details for the app's links and history ----------
+  // A group of user 1, a friend and a third person. The friend then owes user 1 €6.
+  const friend = Number(friendOf1);
+  const third = friend === 2 ? 3 : 2;
+  const newGroup = async (name, others) => {
+    const r = await api("POST", "/api/groups", { user: 1, body: { name } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    for (const u of others) await q(`insert into group_members(user_id, group_id) values ($1, $2)`, [u, r.json.group.id]);
+    return r.json.group.id;
+  };
+  const newExpense = async (user, body) => {
+    const r = await api("POST", "/api/expenses", { user, body: { paidByUserId: user, ...body } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return r.json.expenseId;
+  };
+  const newNotification = async (type, payload) =>
+    `n-${(await q(`insert into notifications(user_id, actor_id, type, payload, push_state) values (1, $1, $2, $3, 'skipped') returning id`, [friend, type, payload]))[0].id}`;
+  const activity = async (user) => {
+    const r = await api("GET", "/api/activity", { user });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return new Map(r.json.activities.map((a) => [a.id, a]));
+  };
+  const history = async (user, withUser) => {
+    const r = await api("GET", `/api/friends/${withUser}`, { user });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return { friend: r.json.friend, byId: new Map(r.json.transactions.map((t) => [t.id, t])) };
+  };
+  const pickKeys = (o, ...keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
+
+  let linkGroup, mine, theirs;
+  await check("friend detail: payer, total and category of a multi-person expense, from both sides", async () => {
+    linkGroup = await newGroup("Links", [friend, third]);
+    const all = (...amounts) => [1, friend, third].map((userId, i) => ({ userId, amount: amounts[i] }));
+    mine = await newExpense(1, { description: "Dinner", amount: 30, splits: all(10, 10, 10), groupId: linkGroup, category: "food" });
+    theirs = await newExpense(friend, { description: "Taxi", amount: 12.5, splits: all(4, 4.5, 4), groupId: linkGroup });
+    const keys = ["kind", "direction", "amount", "payerId", "total", "category"];
+    const a = (await history(1, friend)).byId;
+    const b = (await history(friend, 1)).byId;
+    const dinner = { kind: "expense", amount: 10, payerId: 1, total: 30, category: "food" };
+    const taxi = { kind: "expense", payerId: friend, total: 12.5, category: null };
+    assert.deepEqual(pickKeys(a.get(`e-${mine}`), ...keys), { ...dinner, direction: "you-paid" });
+    assert.deepEqual(pickKeys(b.get(`e-${mine}`), ...keys), { ...dinner, direction: "you-owe" });
+    assert.deepEqual(pickKeys(a.get(`e-${theirs}`), ...keys), { ...taxi, amount: 4, direction: "you-owe" });
+    assert.deepEqual(pickKeys(b.get(`e-${theirs}`), ...keys), { ...taxi, amount: 4, direction: "you-paid" });
+  });
+  await check("friend detail: payerId of settlements in both directions", async () => {
+    const settle = async (amount) => {
+      const r = await api("POST", "/api/settlements", { user: 1, body: { payeeId: friend, amount, groupId: linkGroup } });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      return `s-${r.json.settlementId}`;
+    };
+    const received = await settle(2); // they owe €6: they pay user 1
+    await newExpense(friend, { description: "Hotel", amount: 20, splits: [{ userId: 1, amount: 20 }], groupId: linkGroup });
+    const sent = await settle(3); // now user 1 owes €16: user 1 pays them
+    for (const [user, withUser] of [[1, friend], [friend, 1]]) {
+      const { byId } = await history(user, withUser);
+      const keys = ["kind", "direction", "amount", "payerId", "total", "category"];
+      const settlement = { kind: "settlement", direction: "settled", total: null, category: null };
+      assert.deepEqual(pickKeys(byId.get(received), ...keys), { ...settlement, amount: 2, payerId: friend });
+      assert.deepEqual(pickKeys(byId.get(sent), ...keys), { ...settlement, amount: 3, payerId: 1 });
+    }
+  });
+  await check("friend detail: payer, total and category match the database on every entry", async () => {
+    const { byId } = await history(1, friend);
+    assert.ok(byId.size > 4);
+    for (const [id, t] of byId) {
+      const [kind, rowId] = id.split("-");
+      const [row] =
+        kind === "e"
+          ? await q(`select p.user_id payer, e.value_amout total, e.category from expenses e join paid_by p on p.expense_id = e.id where e.id = $1`, [rowId])
+          : await q(`select payer_id payer, null total, null category from settlements where id = $1`, [rowId]);
+      assert.deepEqual(
+        pickKeys(t, "payerId", "total", "category"),
+        { payerId: Number(row.payer), total: row.total === null ? null : Number(row.total), category: row.category },
+        id,
+      );
+    }
+  });
+  await check("friend detail: friendship_id is the one in the friends list", async () => {
+    const list = await api("GET", "/api/friends", { user: 1 });
+    const { friend: detail } = await history(1, friend);
+    assert.equal(typeof detail.friendship_id, "number");
+    assert.equal(detail.friendship_id, list.json.friends.find((f) => f.id === friend).friendship_id);
+  });
+  await check("activity: every item has groupId, actorId and friendId, and groupId only for own groups", async () => {
+    const groups = new Set((await api("GET", "/api/groups", { user: 1 })).json.groups.map((g) => g.id));
+    const items = [...(await activity(1)).values()];
+    assert.ok(items.length > 0);
+    for (const item of items) {
+      assert.ok(item.groupId === null || groups.has(item.groupId), JSON.stringify(item));
+      assert.equal(typeof item.actorId, "number", JSON.stringify(item));
+      assert.ok(item.friendId === null || typeof item.friendId === "number", JSON.stringify(item));
+    }
+  });
+  await check("activity: log entries carry their group and who did it", async () => {
+    const items = await activity(1);
+    const rows = await q(`select id, actor_id from activity_log where group_id=$1`, [linkGroup]);
+    assert.ok(rows.some((r) => Number(r.actor_id) === friend) && rows.some((r) => Number(r.actor_id) === 1));
+    for (const r of rows) {
+      assert.deepEqual(pickKeys(items.get(String(r.id)), "groupId", "actorId", "friendId"), { groupId: linkGroup, actorId: Number(r.actor_id), friendId: null });
+    }
+  });
+  await check("activity: groupId of notifications only for the reader's groups", async () => {
+    const [{ id: foreign }] = await q(`insert into groups(group_name, created_by) values ('Not mine', $1) returning id`, [friend]);
+    const group = async (type, id) => newNotification(type, { group_id: Number(id), group_name: "G" });
+    const ids = {
+      accepted: await group("group_invite_accepted", linkGroup),
+      invited: await group("group_invite", foreign),
+      // Not in the activity log, so it's shown as a notification.
+      expense: await newNotification("expense_added", { group_id: linkGroup, group_name: "G", expense_id: -1 }),
+      otherExpense: await newNotification("expense_added", { group_id: Number(foreign), group_name: "G", expense_id: -2 }),
+    };
+    const items = await activity(1);
+    const links = (id) => pickKeys(items.get(id), "groupId", "actorId", "friendId");
+    assert.deepEqual(links(ids.accepted), { groupId: linkGroup, actorId: friend, friendId: null });
+    assert.deepEqual(links(ids.invited), { groupId: null, actorId: friend, friendId: null });
+    assert.deepEqual(links(ids.expense), { groupId: linkGroup, actorId: friend, friendId: null });
+    assert.deepEqual(links(ids.otherExpense), { groupId: null, actorId: friend, friendId: null });
+  });
+  await check("activity: friendId only while the person is an accepted friend", async () => {
+    const ids = [await newNotification("friend_request", {}), await newNotification("friend_request_accepted", {})];
+    const links = async () => {
+      const items = await activity(1);
+      return ids.map((id) => pickKeys(items.get(id), "groupId", "actorId", "friendId"));
+    };
+    const pair = [1, friend];
+    const [{ id: friendshipId }] = await q(`select id from friendships where user_id_1 = any($1) and user_id_2 = any($1) and status='accepted'`, [pair]);
+    const linked = { groupId: null, actorId: friend, friendId: friend };
+    assert.deepEqual(await links(), [linked, linked]);
+    await q(`update friendships set status='pending' where id=$1`, [friendshipId]);
+    const pending = await links();
+    await q(`update friendships set status='accepted' where id=$1`, [friendshipId]);
+    assert.deepEqual(pending, [{ ...linked, friendId: null }, { ...linked, friendId: null }]);
+  });
+  await check("activity: groupId null for a group the user left, still set for those in it", async () => {
+    const left = await newGroup("Left", [friend]);
+    assert.equal((await api("PATCH", `/api/groups/${left}`, { user: 1, body: { name: "Left behind" } })).status, 200);
+    const note = await newNotification("group_invite_accepted", { group_id: left, group_name: "Left behind" });
+    const rows = async () => (await q(`select id from activity_log where group_id=$1 order by id`, [left])).map((r) => String(r.id));
+    const groupIds = async (user, ids) => {
+      const items = await activity(user);
+      return ids.map((id) => (items.has(id) ? items.get(id).groupId : "missing"));
+    };
+    const before = [...(await rows()), note];
+    assert.deepEqual(await groupIds(1, before), [left, left, left]); // created, renamed, notification
+    assert.equal((await api("DELETE", `/api/groups/${left}`, { user: 1 })).status, 200);
+    const after = await rows();
+    assert.equal(after.length, 3); // and the departure
+    assert.deepEqual(await groupIds(1, [...after, note]), [null, null, null, null]);
+    assert.deepEqual(await groupIds(friend, after), [left, left, left]);
+  });
+
   // ---------- summary, dashboard ----------
   await check("balances summary matches totals", async () => {
     const s = await api("GET", "/api/balances/summary", { user: 1 });

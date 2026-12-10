@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, getUsersByIds } from "@/lib/database";
+import { displayName, getApiSession, getFriendIds, getUserGroupIds, getUsersByIds } from "@/lib/database";
 import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
@@ -9,20 +9,31 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const { data } = await supabase
-    .from("activity_log")
-    .select(`
-      id,
-      created_at,
-      group_id,
-      actor_id,
-      event_type,
-      payload,
-      actor:users ( full_name, username ),
-      groups ( group_name )
-    `)
-    .order("created_at", { ascending: false })
-    .limit(50);
+  const [{ data }, myGroupIds, myFriendIds] = await Promise.all([
+    supabase
+      .from("activity_log")
+      .select(`
+        id,
+        created_at,
+        group_id,
+        actor_id,
+        event_type,
+        payload,
+        actor:users ( full_name, username ),
+        groups ( group_name )
+      `)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    getUserGroupIds(supabase, me),
+    getFriendIds(supabase, me),
+  ]);
+
+  // Ids the app turns into links, so only pages the caller can open now: entries stay visible after
+  // leaving a group, and notifications after leaving it, declining an invite or removing a friend.
+  const myGroups = new Set(myGroupIds);
+  const myFriends = new Set(myFriendIds);
+  const groupLink = (id: unknown) => (myGroups.has(Number(id)) ? Number(id) : null);
+  const friendLink = (id: number) => (myFriends.has(id) ? id : null);
 
   const activities = (data ?? []).map((a: any) => {
     const actor = displayName(a.actor);
@@ -67,6 +78,9 @@ export const GET: APIRoute = async ({ locals }) => {
       action,
       amount,
       time: a.created_at,
+      groupId: groupLink(a.group_id),
+      actorId: a.actor_id,
+      friendId: null,
     };
   });
 
@@ -108,13 +122,16 @@ export const GET: APIRoute = async ({ locals }) => {
       const p = n.payload ?? {};
       let action = "";
       let group: string | null = null;
+      let friendId: number | null = null;
 
       switch (n.type) {
         case "friend_request":
           action = "sent you a friend request";
+          friendId = friendLink(n.actor_id);
           break;
         case "friend_request_accepted":
           action = "accepted your friend request";
+          friendId = friendLink(n.actor_id);
           break;
         case "group_invite":
           action = `invited you to join ${p.group_name ?? "a group"}`;
@@ -141,6 +158,9 @@ export const GET: APIRoute = async ({ locals }) => {
         action,
         amount: null,
         time: n.created_at,
+        groupId: groupLink(p.group_id),
+        actorId: n.actor_id,
+        friendId,
       };
     }).filter((item) => item !== null);
   }

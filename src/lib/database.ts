@@ -104,7 +104,7 @@ export async function fetchUserExpenses(supabase: SupabaseClient, userId: number
     supabase.from("groups").select("id, group_name").in("id", groupIds),
     supabase
       .from("expenses")
-      .select("id, group_id, description, created_at, paid_by ( user_id ), expense_split ( user_id, amount_owed )")
+      .select("id, group_id, description, value_amout, category, created_at, paid_by ( user_id ), expense_split ( user_id, amount_owed )")
       .in("group_id", groupIds)
       .order("created_at", { ascending: false }),
   ]);
@@ -196,6 +196,18 @@ export function getSpendingSummary(supabase: SupabaseClient) {
 export async function getUserGroupIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
   const { data } = await supabase.from("group_members").select("group_id").eq("user_id", userId);
   return (data ?? []).map((r) => r.group_id).filter((id): id is number => id != null);
+}
+
+// The people the user is friends with right now (accepted friendships only).
+export async function getFriendIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
+  const { data } = await supabase
+    .from("friendships")
+    .select("user_id_1, user_id_2")
+    .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`)
+    .eq("status", "accepted");
+  return (data ?? [])
+    .map((f) => (f.user_id_1 === userId ? f.user_id_2 : f.user_id_1))
+    .filter((id): id is number => id != null);
 }
 
 // find a private 2-person group shared by the two users, if one exists

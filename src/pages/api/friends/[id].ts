@@ -50,6 +50,8 @@ export const GET: APIRoute = async ({ params, locals }) => {
     name: displayName(friendRow),
     avatar: friendRow.avatar_url,
     username: friendRow.username,
+    // Removing the friend deletes this friendship (DELETE /api/friendships/:friendship_id).
+    friendship_id: friendship.id,
     balance: friendBalance?.balance ?? 0,
   };
 
@@ -65,6 +67,8 @@ export const GET: APIRoute = async ({ params, locals }) => {
     const paidBy = (e.paid_by ?? [])[0];
     const splits = e.expense_split ?? [];
     const group = groupNames.get(e.group_id) ?? "";
+    const total = Number(e.value_amout) || 0;
+    const category = e.category ?? null;
 
     if (paidBy?.user_id === me) {
       const theirShare = splits.find((s) => s.user_id === friendId);
@@ -77,6 +81,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
         amount: share,
         date: e.created_at,
         direction: "you-paid",
+        payerId: me,
+        total,
+        category,
       });
     } else if (paidBy?.user_id === friendId) {
       const myShare = splits.find((s) => s.user_id === me);
@@ -89,6 +96,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
         amount: share,
         date: e.created_at,
         direction: "you-owe",
+        payerId: friendId,
+        total,
+        category,
       });
     }
   }
@@ -102,6 +112,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
       amount: Number(s.amount) || 0,
       date: s.created_at,
       direction: "settled",
+      payerId: s.payer_id,
+      total: null,
+      category: null,
     });
   }
 

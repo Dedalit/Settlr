@@ -27,7 +27,7 @@ cd tools/local-backend
 pnpm bootstrap   # installs dependencies, downloads PostgREST, creates signing keys
 pnpm db:reset    # new database: schema, migrations, drafts, demo data
 pnpm start       # starts everything in the background
-pnpm test:api    # 39 end-to-end API checks
+pnpm test:api    # 48 end-to-end API checks
 pnpm stop
 ```
 

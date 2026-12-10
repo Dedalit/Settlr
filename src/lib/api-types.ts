@@ -136,6 +136,17 @@ export interface ActivityItem {
   action: string;
   amount: number | null;
   time: string;
+  // The ids below are always sent; optional only because an API deployed before they were added
+  // leaves them out.
+  /** The group it's about, for a link: only while you're a member of it, otherwise null. */
+  groupId?: number | null;
+  /** The user id of `actor`. Can be yourself, or someone who isn't your friend. */
+  actorId?: number | null;
+  /**
+   * The friend whose page to open. Only on friend_request and friend_request_accepted, and only
+   * while that person is an accepted friend; otherwise null.
+   */
+  friendId?: number | null;
 }
 
 export interface ActivityResponse {
@@ -260,6 +271,14 @@ export interface FriendTransaction {
   amount: number;
   date: string;
   direction: "you-paid" | "you-owe" | "settled";
+  // The fields below are always sent; optional only because an API deployed before they were added
+  // leaves them out.
+  /** Who paid the expense, or who paid the settlement: your id or the friend's. */
+  payerId?: number;
+  /** The whole expense (`amount` is one person's share of it). Null for settlements. */
+  total?: number | null;
+  /** The expense's category, null when it has none and for settlements (see ExpenseCategory). */
+  category?: string | null;
 }
 
 /** GET /api/friends/[id] */
@@ -269,6 +288,8 @@ export interface FriendDetailResponse {
     name: string;
     avatar: string | null;
     username: string | null;
+    /** Always sent, except by an API deployed before it was added. See Friend.friendship_id. */
+    friendship_id?: number;
     balance: number;
   };
   /** The signed-in user, so a new expense with this friend can include them. */
