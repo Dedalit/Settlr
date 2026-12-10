@@ -4,10 +4,10 @@
 # GROUP must be a group of that user with an open balance and some history; MEMBER one of its
 # other members.
 appId: com.dedalit.settlr
-env:
-  GROUP: Flat 4B
-  MEMBER: Marco Bianchi
 ---
+# Defaults for the variables (a flow's own env would override -e, so they're set here instead).
+- evalScript: "${output.group = typeof GROUP === 'undefined' || !GROUP ? 'Flat 4B' : GROUP}"
+- evalScript: "${output.member = typeof MEMBER === 'undefined' || !MEMBER ? 'Marco Bianchi' : MEMBER}"
 - runFlow: subflows/sign-in.yaml
 - tapOn: Groups
 - extendedWaitUntil:
@@ -16,27 +16,27 @@ env:
     timeout: 10000
 # Group rows read "<name>. <balance in words>. <members>, <activity>."
 - extendedWaitUntil:
-    visible: "${GROUP}\\. You (owe|'re owed|'re settled up).*"
+    visible: "${output.group}\\. You( owe|'re owed|'re settled up).*"
     timeout: 15000
 - assertVisible:
     id: groups-new-group
 - takeScreenshot: groups-list
 
 # One group: balance in words, members with their balances, history.
-- tapOn: "${GROUP}\\..*"
+- tapOn: "${output.group}\\..*"
 - extendedWaitUntil:
     visible:
       id: group-balance
     timeout: 15000
 - assertVisible:
     id: group-balance
-    text: "You (owe|'re owed) €.*"
+    text: "You( owe|'re owed) €.*"
 - assertVisible:
     id: group-facts
     text: ".* spent in total · \\d+ members.*"
 - assertVisible: "Members \\(\\d+\\)"
 - assertVisible: ".*\\(you\\)\\. You (owe|get back) .* overall"
-- assertVisible: "${MEMBER}\\. (Owes you|You owe them|Settled with you).*"
+- assertVisible: "${output.member}\\. (Owes you|You owe them|Settled with you).*"
 - assertVisible:
     id: group-add-expense
 - takeScreenshot: group-detail
@@ -56,7 +56,7 @@ env:
 - tapOn:
     id: group-leave
 - extendedWaitUntil:
-    visible: "Leave ${GROUP}\\?"
+    visible: "Leave ${output.group}\\?"
     timeout: 5000
 - tapOn: Leave
 - extendedWaitUntil:
@@ -74,6 +74,12 @@ env:
     visible:
       id: groups-new-group
     timeout: 10000
+# With many groups the row can sit under the tab bar, so bring it to the middle first.
+- scrollUntilVisible:
+    element:
+      id: groups-new-group
+    direction: DOWN
+    centerElement: true
 - tapOn:
     id: groups-new-group
 - extendedWaitUntil:
@@ -86,7 +92,9 @@ env:
 - tapOn:
     id: create-group-name
 - inputText: ${output.newGroup}
-- tapOn: Event
+- tapOn:
+    text: Event
+    retryTapIfNoChange: true
 - tapOn:
     id: create-group-submit
 - extendedWaitUntil:
@@ -134,4 +142,4 @@ env:
 - extendedWaitUntil:
     notVisible: "${output.newGroup}.*"
     timeout: 10000
-- assertVisible: "${GROUP}\\..*"
+- assertVisible: "${output.group}\\..*"

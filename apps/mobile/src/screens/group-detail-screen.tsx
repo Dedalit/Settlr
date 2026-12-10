@@ -128,7 +128,8 @@ function GroupContent({ group }: { group: GroupDetail }) {
               block
               disabled={!online}
               accessibilityHint={offlineHint}
-              onPress={() => router.push('/settle-up')}
+              onPress={() => router.push({ pathname: '/settle-up', params: { groupId: String(group.id) } })}
+              testID="group-settle-up"
             />
           </View>
           <View style={styles.secondaryAction}>
@@ -138,7 +139,8 @@ function GroupContent({ group }: { group: GroupDetail }) {
               block
               disabled={!online}
               accessibilityHint={offlineHint}
-              onPress={() => router.push('/invite')}
+              onPress={() => router.push({ pathname: '/invite', params: { groupId: String(group.id) } })}
+              testID="group-invite"
             />
           </View>
         </View>

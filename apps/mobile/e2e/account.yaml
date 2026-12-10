@@ -1,0 +1,238 @@
+# The Account sheet with a brand-new account, against the local backend (every emailed code is
+# 123456): sign up, rename (the new name comes from the server, also after a restart), change the
+# password (the old one stops working, the new one works), then delete the account (signing in
+# isn't possible anymore). The seeded accounts are never touched.
+#   maestro test e2e/account.yaml
+appId: com.dedalit.settlr
+env:
+  PASSWORD: "${typeof PASSWORD === 'undefined' ? 'Password123!' : PASSWORD}"
+  NEW_PASSWORD: "${typeof NEW_PASSWORD === 'undefined' ? 'Another-pass-456' : NEW_PASSWORD}"
+---
+- evalScript: ${output.stamp = String(Date.now())}
+- evalScript: ${output.email = 'maestro.' + output.stamp + '@example.test'}
+- evalScript: ${output.name = 'Maestro ' + output.stamp.slice(-6)}
+
+# Sign up with the emailed code.
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 60000
+- tapOn: Create an account
+- extendedWaitUntil:
+    visible:
+      id: sign-up-screen
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: Full name
+- inputText: Maestro Tester
+- assertVisible: Maestro Tester
+- tapOn: Email
+- inputText: ${output.email}
+- tapOn: Password
+- inputText: ${PASSWORD}
+# Return moves to the (optional) username; return there creates the account.
+- pressKey: Enter
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: verify-code-input
+    timeout: 15000
+- inputText: "123456"
+- extendedWaitUntil:
+    notVisible:
+      id: verify-code-screen
+    timeout: 20000
+- tapOn:
+    text: Not Now
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 15000
+
+# The account: name, email, links, version.
+- tapOn:
+    id: account-button
+- extendedWaitUntil:
+    visible:
+      id: account-name
+      text: Maestro Tester
+    timeout: 15000
+- assertVisible: "Email, ${output.email}"
+- assertVisible: "Username, Not set"
+- assertVisible: Privacy policy
+- assertVisible: Support
+- assertVisible: "Version, .*"
+- takeScreenshot: account-sheet
+
+# Rename.
+- tapOn:
+    id: account-edit-name
+- extendedWaitUntil:
+    visible:
+      id: account-name-input
+    timeout: 10000
+- eraseText: 40
+- tapOn:
+    id: account-name-save
+- assertVisible: Enter your name.
+- inputText: ${output.name}
+- tapOn:
+    id: account-name-save
+- extendedWaitUntil:
+    visible:
+      id: account-name
+      text: ${output.name}
+    timeout: 15000
+- assertVisible: "Name, ${output.name}"
+# After a restart the name still comes from the server (the sign-in token still has the old one).
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- tapOn:
+    id: account-button
+- extendedWaitUntil:
+    visible:
+      id: account-name
+      text: ${output.name}
+    timeout: 15000
+
+# Change the password: the current one is checked first.
+- tapOn:
+    id: account-change-password
+- extendedWaitUntil:
+    visible:
+      id: account-current-password
+    timeout: 10000
+- tapOn:
+    id: account-current-password
+- inputText: wrong-password
+- tapOn:
+    id: account-new-password
+- inputText: ${NEW_PASSWORD}
+- tapOn:
+    id: account-password-save
+- extendedWaitUntil:
+    visible: That password isn't right.
+    timeout: 15000
+- takeScreenshot: account-change-password
+- tapOn:
+    id: account-current-password
+- eraseText: 30
+- inputText: ${PASSWORD}
+- tapOn:
+    id: account-password-save
+- extendedWaitUntil:
+    visible: Password changed
+    timeout: 15000
+- tapOn: OK
+- extendedWaitUntil:
+    visible:
+      id: account-sheet
+    timeout: 10000
+
+# Sign out; the old password is refused, the new one works.
+# Centred: on iPad a row below the edge of the form sheet counts as visible, and tapping there
+# closes the sheet.
+- scrollUntilVisible:
+    element:
+      id: account-sign-out
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: account-sign-out
+# The alert's button (the sheet's own "Sign out" button is behind it).
+- tapOn:
+    text: Sign out
+    rightOf: Cancel
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 15000
+- tapOn:
+    id: sign-in-email
+- inputText: ${output.email}
+- tapOn:
+    id: sign-in-password
+- inputText: ${PASSWORD}
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible: The email or password is incorrect.
+    timeout: 15000
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${output.email}
+      PASSWORD: ${NEW_PASSWORD}
+
+# Delete the account: what happens, the password, then it's gone.
+- tapOn:
+    id: account-button
+- extendedWaitUntil:
+    visible:
+      id: account-sheet
+    timeout: 10000
+# Centred: on iPad a row below the edge of the form sheet counts as visible, and tapping there
+# closes the sheet.
+- scrollUntilVisible:
+    element:
+      id: account-delete
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: account-delete
+- extendedWaitUntil:
+    visible:
+      id: account-delete-page
+    timeout: 10000
+- assertVisible: This can't be undone.
+- assertVisible: ".*stay in your groups as “Deleted user”.*"
+- assertNotVisible:
+    id: account-delete-balances
+- takeScreenshot: account-delete
+- tapOn:
+    id: account-delete-password
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: account-delete-submit
+- extendedWaitUntil:
+    visible: That password isn't right.
+    timeout: 15000
+- tapOn:
+    id: account-delete-password
+- eraseText: 30
+- inputText: ${NEW_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: account-delete-submit
+- extendedWaitUntil:
+    visible: Account deleted
+    timeout: 20000
+- tapOn: OK
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 15000
+
+# Signing in isn't possible anymore.
+- tapOn:
+    id: sign-in-email
+- inputText: ${output.email}
+- tapOn:
+    id: sign-in-password
+- inputText: ${NEW_PASSWORD}
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible: The email or password is incorrect.
+    timeout: 15000
+- assertVisible:
+    id: sign-in-screen

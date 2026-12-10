@@ -1,0 +1,222 @@
+# Settling up, from a group and from the "+" menu, against the local backend.
+#   maestro test e2e/settle-up.yaml -e EMAIL=u10@example.test -e PASSWORD='Password123!'
+# GROUP is a group of that user and MEMBER another member who is also their friend. Amounts never
+# depend on earlier runs: a setup step first gives MEMBER a €2.00 debt to you in GROUP through the
+# API, then the flow records a €1.00 partial payment in the group (the balance with MEMBER moves
+# €1.00 towards zero) and settles the whole overall balance with MEMBER from the "+" menu (MEMBER
+# is no longer offered afterwards). Last, from MEMBER's page: a payment is refused when the balance
+# was settled somewhere else while the sheet was open.
+appId: com.dedalit.settlr
+env:
+  GROUP: "${typeof GROUP === 'undefined' ? 'Wedding gifts' : GROUP}"
+  MEMBER: "${typeof MEMBER === 'undefined' ? 'Fabio Rinaldi' : MEMBER}"
+---
+- runScript:
+    file: scripts/create-balance.js
+- evalScript: ${output.note = 'Maestro ' + Date.now()}
+- runFlow: subflows/sign-in.yaml
+
+# The balance with MEMBER in the group before.
+- tapOn: Groups
+- extendedWaitUntil:
+    visible: "${GROUP}\\..*"
+    timeout: 15000
+- tapOn: "${GROUP}\\..*"
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: member-${output.memberId}
+    direction: DOWN
+- copyTextFrom:
+    id: member-${output.memberId}
+- runScript:
+    file: scripts/read-member-balance.js
+    env:
+      NAME: before
+- evalScript: ${output.beforeAmount = (Math.abs(output.before) / 100).toFixed(2)}
+- assertTrue:
+    condition: ${output.before != 0}
+    label: There is a balance with ${MEMBER} to settle
+
+# From the group: choose MEMBER if there are several people to settle with.
+- scrollUntilVisible:
+    element:
+      id: group-settle-up
+    direction: UP
+- tapOn:
+    id: group-settle-up
+- extendedWaitUntil:
+    visible:
+      id: settle-up-sheet
+    timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: settle-pick-${output.memberId}
+    commands:
+      - assertVisible: Who are you settling up with\?
+      - takeScreenshot: settle-up-pick
+      - tapOn:
+          id: settle-pick-${output.memberId}
+# Who pays whom in words, and the whole open balance prefilled.
+- extendedWaitUntil:
+    visible:
+      id: settle-direction
+      text: "(${MEMBER} pays you|You pay ${MEMBER})\\. (${MEMBER} owes you|You owe ${MEMBER}) €${output.beforeAmount} in ${GROUP}\\."
+    timeout: 10000
+- assertVisible:
+    id: settle-amount-hint
+    text: The full amount\. You can enter less to record a partial payment\.
+- takeScreenshot: settle-up-sheet
+
+# More than what's owed is refused; €1.00 is a partial payment.
+- tapOn:
+    id: settle-amount
+- eraseText: 20
+- inputText: "99999"
+- runFlow: subflows/close-number-pad.yaml
+- assertVisible: "That's more than what's owed\\. Enter up to €${output.beforeAmount}\\."
+- tapOn:
+    id: settle-amount
+- eraseText: 20
+- inputText: "1,00"
+- runFlow: subflows/close-number-pad.yaml
+- assertVisible:
+    id: settle-amount-hint
+    text: "A partial payment\\. €.* stays open\\."
+- tapOn:
+    id: settle-note
+- inputText: ${output.note}
+- hideKeyboard
+- tapOn:
+    id: settle-submit
+- extendedWaitUntil:
+    notVisible:
+      id: settle-up-sheet
+    timeout: 15000
+
+# The balance with MEMBER moved €1.00 towards zero, and the payment is in the history.
+- extendedWaitUntil:
+    visible: ".*(paid ${MEMBER}|${MEMBER} paid you) €1\\.00.*Settlement\\. Note: ${output.note}\\."
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: member-${output.memberId}
+    direction: UP
+- copyTextFrom:
+    id: member-${output.memberId}
+- runScript:
+    file: scripts/read-member-balance.js
+    env:
+      NAME: after
+- assertTrue:
+    condition: "${output.before > 0 ? output.after == output.before - 100 : output.after == output.before + 100}"
+    label: The balance with ${MEMBER} moved €1.00 towards zero
+
+# From the "+" menu: choose a friend, settle the whole overall balance.
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- tapOn: Add
+- tapOn: Settle up
+- extendedWaitUntil:
+    visible:
+      id: settle-up-sheet
+    timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: settle-pick-${output.memberId}
+    commands:
+      - assertVisible: Balances across all your groups\.
+      - tapOn:
+          id: settle-pick-${output.memberId}
+- extendedWaitUntil:
+    visible:
+      id: settle-direction
+      text: "(${MEMBER} pays you|You pay ${MEMBER})\\. .* in total\\."
+    timeout: 10000
+- takeScreenshot: settle-up-overall
+- tapOn:
+    id: settle-submit
+- extendedWaitUntil:
+    notVisible:
+      id: settle-up-sheet
+    timeout: 15000
+
+# Settled: MEMBER isn't offered anymore.
+- tapOn: Add
+- tapOn: Settle up
+- extendedWaitUntil:
+    visible:
+      id: settle-up-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "(Who are you settling up with\\?|You're all settled up)"
+    timeout: 10000
+- assertNotVisible:
+    id: settle-pick-${output.memberId}
+- assertNotVisible: "(${MEMBER} pays you|You pay ${MEMBER})\\..*"
+- takeScreenshot: settle-up-after
+- tapOn: Cancel
+- extendedWaitUntil:
+    notVisible:
+      id: settle-up-sheet
+    timeout: 10000
+
+# From a friend's page: MEMBER owes you €2.00 again...
+- runScript:
+    file: scripts/create-balance.js
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- runFlow: subflows/friends-open.yaml
+- scrollUntilVisible:
+    element:
+      id: friend-row-${output.memberId}
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: friend-row-${output.memberId}
+- extendedWaitUntil:
+    visible:
+      id: friend-settle-up
+    timeout: 15000
+- tapOn:
+    id: friend-settle-up
+- extendedWaitUntil:
+    visible:
+      id: settle-direction
+      text: "${MEMBER} pays you\\. ${MEMBER} owes you €2\\.00 in total\\."
+    timeout: 15000
+# ...and it's settled on another device before you record the payment.
+- runScript:
+    file: scripts/settle-balance.js
+- tapOn:
+    id: settle-submit
+- extendedWaitUntil:
+    visible:
+      id: settle-already-settled
+      text: You're already settled up with this person\.
+    timeout: 15000
+- assertVisible: "You're settled up with ${MEMBER}"
+- assertNotVisible:
+    id: settle-submit
+- tapOn: Cancel
+- extendedWaitUntil:
+    notVisible:
+      id: settle-up-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: friend-balance
+      text: ".*settled up.*"
+    timeout: 15000

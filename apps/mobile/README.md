@@ -76,6 +76,9 @@ maestro --device <id> test e2e/groups.yaml       -e EMAIL=u1@example.test -e PAS
 maestro --device <id> test e2e/add-expense.yaml  -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/friends.yaml        -e EMAIL=u5@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/friend-expense.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/settle-up.yaml      -e EMAIL=u10@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/invite.yaml         -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/account.yaml        # signs up its own account
 ```
 
 `groups.yaml` opens "Flat 4B" (members, history, leaving refused while you owe money) and creates,
@@ -88,6 +91,11 @@ removes the friend, asks again and declines that request as u5, so it ends where
 (`-e FRIEND_EMAIL= FRIEND_NAME= MY_NAME=` for other accounts). `friend-expense.yaml` adds a €10
 expense with "Paolo Greco" (`-e FRIEND=`) from his page and checks the history and that he owes €5
 more. A flow's own `env:` block would win over `-e`, so defaults are set with `evalScript` instead.
+
+`settle-up.yaml` gives "Fabio Rinaldi" a small debt through the API, then settles from the group, the
+"+" menu and his page (`-e GROUP= MEMBER=` for others). `invite.yaml` creates a group, invites "Anna
+Marino", joins as her and both leave (`-e FRIEND= FRIEND_EMAIL=`). `account.yaml` signs up a new
+account, renames it, changes its password and deletes it.
 
 ## Rules
 
