@@ -3,6 +3,7 @@ import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { useUpdateRequired } from '@/features/app-update/update-required';
@@ -47,6 +48,9 @@ function RootNavigator() {
     headerShown: false,
     contentStyle: { backgroundColor: colors.background },
   };
+  // Long forms: a page sheet on iOS is the same full-height card on iPhone but much larger than a
+  // form sheet on iPad, so the whole form fits. Android keeps its bottom sheet.
+  const longSheet: StackScreenOptions = Platform.OS === 'ios' ? { ...sheet, presentation: 'pageSheet' } : sheet;
 
   return (
     <ThemeProvider value={navigationTheme}>
@@ -61,9 +65,10 @@ function RootNavigator() {
 
         <Stack.Protected guard={!updateRequired && signedIn && !recoveryPending}>
           <Stack.Screen name="(app)" />
-          <Stack.Screen name="add-expense" options={sheet} />
+          <Stack.Screen name="add-expense" options={longSheet} />
           <Stack.Screen name="settle-up" options={sheet} />
           <Stack.Screen name="create-group" options={sheet} />
+          <Stack.Screen name="rename-group" options={sheet} />
           <Stack.Screen name="invite" options={sheet} />
           <Stack.Screen name="add-friend" options={sheet} />
           <Stack.Screen name="account" options={sheet} />

@@ -13,6 +13,11 @@ export interface MenuItem {
   androidIcon?: ImageSourcePropType;
   destructive?: boolean;
   disabled?: boolean;
+  /**
+   * For choices: true marks the current choice (a checkmark on iOS, a highlighted item on
+   * Android). Leave undefined for plain actions.
+   */
+  selected?: boolean;
 }
 
 export interface MenuProps {
@@ -38,6 +43,7 @@ export function Menu({ items, onSelect, children, title, style, testID }: MenuPr
         id: item.id,
         title: item.title,
         image: process.env.EXPO_OS === 'ios' ? item.iosIcon : item.androidIcon,
+        state: item.selected === undefined ? undefined : item.selected ? 'on' : 'off',
         attributes: { destructive: item.destructive, disabled: item.disabled },
       }))}
       onPressAction={(event) => onSelect(event.nativeEvent.event)}

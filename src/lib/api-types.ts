@@ -65,7 +65,29 @@ export type NotificationType =
   | "friend_request"
   | "friend_request_accepted"
   | "group_invite"
-  | "group_invite_accepted";
+  | "group_invite_accepted"
+  /** Someone added an expense you're part of (created by the database with the splits). */
+  | "expense_added";
+
+/**
+ * Expense categories. Mirrors RECEIPT_CATEGORIES in src/lib/receipts.ts (receipt scanning returns
+ * one of these). Older expenses can have other values, `""` or null, so read `category` as a string.
+ */
+export type ExpenseCategory =
+  | "food"
+  | "groceries"
+  | "transport"
+  | "travel"
+  | "accommodation"
+  | "entertainment"
+  | "shopping"
+  | "utilities"
+  | "rent"
+  | "health"
+  | "other";
+
+/** Group types offered when creating a group. Older groups can have other values. */
+export type GroupType = "trip" | "roommates" | "event" | "other";
 
 // ---------------------------------------------------------------------------------------------
 // GET /api/app/config (public)
@@ -147,6 +169,29 @@ export interface DashboardResponse {
 }
 
 // ---------------------------------------------------------------------------------------------
+// GET /api/balances/summary (the home-screen widget)
+// ---------------------------------------------------------------------------------------------
+
+export interface BalancesSummaryPerson {
+  id: number;
+  name: string;
+  avatar: string | null;
+  /** Positive: this person owes you. Negative: you owe them. */
+  balance: number;
+}
+
+export interface BalancesSummaryResponse {
+  /** At least 0. */
+  owedToYou: number;
+  /** At least 0. */
+  youOwe: number;
+  /** owedToYou minus youOwe (before rounding each). */
+  net: number;
+  /** The three people with the largest open balance, largest first. */
+  people: BalancesSummaryPerson[];
+}
+
+// ---------------------------------------------------------------------------------------------
 // POST /api/expenses
 // ---------------------------------------------------------------------------------------------
 
@@ -159,8 +204,13 @@ export interface CreateExpenseRequest {
   /** Either a group, or a friend (the API finds or creates the two-person group). */
   groupId?: number;
   friendId?: number;
-  category?: string;
+  category?: ExpenseCategory | (string & {});
   imgUrl?: string;
+  /**
+   * Optional UUID made once per user action and resent on every retry: a request whose clientId
+   * this person already used returns the first expense instead of creating another one.
+   */
+  clientId?: string;
 }
 
 export interface CreateExpenseResponse {
@@ -177,6 +227,8 @@ export interface Friend {
   name: string;
   username: string | null;
   avatar: string | null;
+  /** The accepted friendship; removing the friend is DELETE /api/friendships/[friendship_id]. */
+  friendship_id: number;
   /** Positive: the friend owes you. Negative: you owe the friend. */
   balance: number;
   settls: number;
@@ -219,6 +271,8 @@ export interface FriendDetailResponse {
     username: string | null;
     balance: number;
   };
+  /** The signed-in user, so a new expense with this friend can include them. */
+  me: ApiUserName;
   transactions: FriendTransaction[];
 }
 
@@ -252,7 +306,7 @@ export interface GroupSummary {
   id: number;
   name: string;
   image_url: string | null;
-  type: string;
+  type: GroupType | (string & {});
   members: number;
   /** Your balance in the group. Positive: you're owed. */
   balance: number;
@@ -270,7 +324,8 @@ export interface GroupsResponse {
 export interface CreateGroupRequest {
   name: string;
   imageUrl?: string;
-  type?: string;
+  /** Defaults to "other". */
+  type?: GroupType | (string & {});
 }
 export interface CreateGroupResponse {
   success: true;
@@ -315,7 +370,7 @@ export interface GroupDetailResponse {
     id: number;
     name: string;
     image_url: string | null;
-    type: string;
+    type: GroupType | (string & {});
     created_at: string;
     created_by: number | null;
     memberCount: number;
@@ -404,6 +459,8 @@ export interface CreateSettlementRequest {
   amount: number;
   groupId?: number | null;
   note?: string;
+  /** Optional UUID made once per user action and resent on retries (see CreateExpenseRequest). */
+  clientId?: string;
 }
 
 export interface CreateSettlementResponse {

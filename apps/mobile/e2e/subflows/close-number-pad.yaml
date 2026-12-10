@@ -1,0 +1,7 @@
+# The decimal pad has no return key. iOS shows a "Done" button above it; tap it so the next tap
+# doesn't land on the keyboard. Does nothing when no keyboard is up.
+appId: com.dedalit.settlr
+---
+- tapOn:
+    text: Done
+    optional: true

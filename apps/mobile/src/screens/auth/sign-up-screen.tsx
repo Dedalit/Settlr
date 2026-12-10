@@ -52,7 +52,7 @@ export function SignUpScreen() {
   }
 
   return (
-    <FormScreen testID="sign-up-screen">
+    <FormScreen title="Create account" testID="sign-up-screen">
       <View style={styles.fields}>
         <TextField
           label="Full name"

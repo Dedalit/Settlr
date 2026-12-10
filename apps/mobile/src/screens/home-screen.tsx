@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/states';
 export function HomeScreen() {
   return (
     <>
-      <Screen testID="home-screen">
+      <Screen title="Home" testID="home-screen">
         <EmptyState
           icon={{ ios: 'chart.pie', android: 'pie_chart' }}
           title="Your overview"

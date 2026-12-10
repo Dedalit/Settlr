@@ -1,6 +1,6 @@
 import { DarkTheme, DefaultTheme, type Theme as NavigationTheme } from 'expo-router';
 import { useMemo } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { Platform, useColorScheme, useWindowDimensions } from 'react-native';
 
 import { androidDark, androidHex, androidLight, iosColors, iosHex, type ThemeColors, type ThemeHexColors } from './colors';
 
@@ -20,8 +20,22 @@ export const sizes = Platform.select({
   default: { minTouch: 48, row: 56, button: 48, field: 56 },
 });
 
-/** Content never gets wider than this on iPad / large windows; it is centred instead. */
+/** Lists never get wider than this on iPad / large windows; they are centred instead. */
 export const maxContentWidth = 720;
+
+/** Forms (sign-in, sheets) are narrower: long text fields are hard to scan. */
+export const maxFormWidth = 520;
+
+/** From this window width on, layouts use the wide (iPad / large window) arrangement. */
+export const wideBreakpoint = 700;
+
+/**
+ * True in wide windows (iPad full screen or large split view, Android tablets, resized windows).
+ * Based on the window's width, never on the device type, so it follows resizing and rotation.
+ */
+export function useIsWide(): boolean {
+  return useWindowDimensions().width >= wideBreakpoint;
+}
 
 export interface Theme {
   dark: boolean;

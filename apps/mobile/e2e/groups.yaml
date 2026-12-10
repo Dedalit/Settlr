@@ -1,0 +1,137 @@
+# Groups tab against the local backend (seed data): the list, one group's balance, members and
+# history, leaving blocked by an open balance, then create -> rename -> leave a new group.
+#   maestro test e2e/groups.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+# GROUP must be a group of that user with an open balance and some history; MEMBER one of its
+# other members.
+appId: com.dedalit.settlr
+env:
+  GROUP: Flat 4B
+  MEMBER: Marco Bianchi
+---
+- runFlow: subflows/sign-in.yaml
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+# Group rows read "<name>. <balance in words>. <members>, <activity>."
+- extendedWaitUntil:
+    visible: "${GROUP}\\. You (owe|'re owed|'re settled up).*"
+    timeout: 15000
+- assertVisible:
+    id: groups-new-group
+- takeScreenshot: groups-list
+
+# One group: balance in words, members with their balances, history.
+- tapOn: "${GROUP}\\..*"
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+    timeout: 15000
+- assertVisible:
+    id: group-balance
+    text: "You (owe|'re owed) €.*"
+- assertVisible:
+    id: group-facts
+    text: ".* spent in total · \\d+ members.*"
+- assertVisible: "Members \\(\\d+\\)"
+- assertVisible: ".*\\(you\\)\\. You (owe|get back) .* overall"
+- assertVisible: "${MEMBER}\\. (Owes you|You owe them|Settled with you).*"
+- assertVisible:
+    id: group-add-expense
+- takeScreenshot: group-detail
+- scrollUntilVisible:
+    element:
+      id: "history-.*"
+    direction: DOWN
+- assertVisible:
+    id: "history-.*"
+- takeScreenshot: group-history
+
+# Leaving is refused while you have a balance, with the API's message.
+- scrollUntilVisible:
+    element:
+      id: group-leave
+    direction: DOWN
+- tapOn:
+    id: group-leave
+- extendedWaitUntil:
+    visible: "Leave ${GROUP}\\?"
+    timeout: 5000
+- tapOn: Leave
+- extendedWaitUntil:
+    visible: "You can't leave yet"
+    timeout: 10000
+- assertVisible: "You still have an outstanding balance of €.* Settle up before you can leave\\."
+- tapOn: OK
+- assertVisible:
+    id: group-detail-screen
+
+# A new group: create, rename, leave (possible: nobody owes anything in it).
+- evalScript: ${output.newGroup = 'Maestro ' + Date.now()}
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-new-group
+    timeout: 10000
+- tapOn:
+    id: groups-new-group
+- extendedWaitUntil:
+    visible:
+      id: create-group-name
+    timeout: 10000
+- tapOn:
+    id: create-group-submit
+- assertVisible: Give the group a name.
+- tapOn:
+    id: create-group-name
+- inputText: ${output.newGroup}
+- tapOn: Event
+- tapOn:
+    id: create-group-submit
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+      text: You're settled up
+    timeout: 15000
+- assertVisible: ${output.newGroup}
+- assertVisible:
+    id: group-facts
+    text: ".* spent in total · 1 member · Event"
+- assertVisible: No expenses yet.*
+- scrollUntilVisible:
+    element:
+      id: group-rename
+    direction: DOWN
+- tapOn:
+    id: group-rename
+- extendedWaitUntil:
+    visible:
+      id: rename-group-name
+    timeout: 10000
+- eraseText: 60
+- inputText: ${output.newGroup + ' renamed'}
+- tapOn:
+    id: rename-group-submit
+- extendedWaitUntil:
+    notVisible:
+      id: rename-group-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible: ${output.newGroup + ' renamed'}
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: group-leave
+    direction: DOWN
+- tapOn:
+    id: group-leave
+- tapOn: Leave
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "${output.newGroup}.*"
+    timeout: 10000
+- assertVisible: "${GROUP}\\..*"

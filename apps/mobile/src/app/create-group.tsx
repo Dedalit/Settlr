@@ -1,5 +1,3 @@
-import { PlaceholderSheet } from '@/screens/sheets/placeholder-sheet';
+import { CreateGroupSheet } from '@/screens/sheets/create-group-sheet';
 
-export default function CreateGroupRoute() {
-  return <PlaceholderSheet title="New group" message="Creating a group comes with the Groups screens." />;
-}
+export default CreateGroupSheet;

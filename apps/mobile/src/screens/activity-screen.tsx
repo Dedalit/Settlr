@@ -12,7 +12,7 @@ export function ActivityScreen() {
   const [filter, setFilter] = useState(0);
   return (
     <>
-      <Screen testID="activity-screen">
+      <Screen title="Activity" testID="activity-screen">
         <SegmentedControl segments={FILTERS} selectedIndex={filter} onChange={setFilter} />
         <EmptyState
           icon={{ ios: 'bell', android: 'notifications' }}

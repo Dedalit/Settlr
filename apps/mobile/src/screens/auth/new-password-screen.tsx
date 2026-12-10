@@ -37,7 +37,7 @@ export function NewPasswordScreen() {
   }
 
   return (
-    <FormScreen testID="new-password-screen">
+    <FormScreen title="New password" testID="new-password-screen">
       <Text tone="secondary">Choose a new password for your account.</Text>
       <TextField
         label="New password"

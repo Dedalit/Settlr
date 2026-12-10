@@ -36,7 +36,7 @@ export function ForgotPasswordScreen({ initialEmail = '' }: { initialEmail?: str
   }
 
   return (
-    <FormScreen testID="forgot-password-screen">
+    <FormScreen title="Reset password" testID="forgot-password-screen">
       <Text tone="secondary">
         {"Enter the email you signed up with. We'll send you a 6-digit code to choose a new password."}
       </Text>

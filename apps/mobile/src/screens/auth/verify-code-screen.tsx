@@ -72,7 +72,7 @@ export function VerifyCodeScreen({ email, purpose }: VerifyCodeScreenProps) {
   }
 
   return (
-    <FormScreen testID="verify-code-screen">
+    <FormScreen title={purpose === 'signup' ? 'Confirm email' : 'Enter code'} testID="verify-code-screen">
       <Text>
         {'We sent a 6-digit code to '}
         <Text variant="headline">{email || 'your email'}</Text>

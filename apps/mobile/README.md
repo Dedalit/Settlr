@@ -12,7 +12,7 @@ pnpm ios              # expo run:ios: prebuild if needed, build, install, start 
 pnpm typecheck        # tsc --noEmit
 pnpm lint             # expo lint (ESLint, expo config)
 pnpm test             # Jest (jest-expo)
-pnpm doctor           # expo-doctor
+pnpm run doctor       # expo-doctor (plain `pnpm doctor` is pnpm's own command)
 ```
 
 `ios/` and `android/` are generated (Continuous Native Generation, `npx expo prebuild`) and git-ignored: change
@@ -33,12 +33,51 @@ src/
     (auth)/               sign in, sign up, email code, forgot password, reset code, new password
     (app)/_layout.tsx     NativeTabs: Home, Groups, Friends, Activity (sidebar on iPad)
     (app)/(home,groups,friends,activity)/   one stack per tab; shared /groups/[id], /friends/[id]
-    add-expense.tsx ...   form sheets on the root stack
+    add-expense.tsx ...   form sheets on the root stack (add-expense, create-group, rename-group, ...)
   screens/      screen components (written once for iOS and Android)
-  features/     logic: api (client, errors, endpoints), auth, query, money, config, navigation
+  features/     logic: api (client, errors, endpoints), auth, query, money, config, navigation,
+                groups (models in cents, wording, query hooks), expenses (split maths, hooks),
+                account (your user id), dates
   components/   UI kit; *.ios.tsx / *.android.tsx only where the native control differs
   theme/        colours (iOS system colours, Material 3 on Android), type scale, navigation styling
+e2e/            Maestro flows (+ subflows/, scripts/)
 ```
+
+## Data
+
+- One hook per endpoint (`features/groups/hooks.ts`, `features/expenses/hooks.ts`), keys in
+  `features/api/endpoints.ts`. Keys are hierarchical: invalidating `['groups']` refreshes the list,
+  every group and the invites. After a change, `features/query/invalidate.ts` refreshes everything
+  that shows a balance.
+- Hooks convert the API's euros to cents and parse dates once (`select`), so screens only see the
+  app's models (`features/groups/model.ts`).
+- Expense splits (`features/expenses/split.ts`): equal, custom amounts or percentages, always in
+  whole cents and always adding up exactly (leftover cents go to the payer first for equal splits,
+  by largest remainder for percentages). Each add-expense form makes one `clientId` (UUID) and
+  resends it when saving is retried, so a request that got through isn't saved twice.
+
+## Layout on wide windows
+
+Decided by the window width (`useIsWide()`, 700pt+), never by the device type. Lists are at most
+720pt wide and forms 520pt, centred. Large titles are drawn inside the content column instead of
+the header (pass `title` to `Screen`/`FormScreen`) so they line up with the content. The add-expense
+form is a page sheet on iOS: the same full-height card on iPhone, a large sheet on iPad.
+
+## End-to-end tests (Maestro)
+
+Run against the local backend (`tools/local-backend`), with the app's `.env.local` pointing at it and
+a debug build on the simulator:
+
+```bash
+maestro --device <id> test e2e/sign-in-and-tabs.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/groups.yaml       -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/add-expense.yaml  -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+```
+
+`groups.yaml` opens "Flat 4B" (members, history, leaving refused while you owe money) and creates,
+renames and leaves a new group. `add-expense.yaml` adds a €10 expense split €1/€2/€3/€4 in "Flat 4B"
+and checks the history and that your balance went up by €9 (both change the local data; any number
+of runs works). Override the group with `-e GROUP=...`. Screenshot names must be plain names.
 
 ## Rules
 

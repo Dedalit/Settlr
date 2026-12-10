@@ -1,0 +1,141 @@
+# Adds an expense with a custom split from a group and checks it in the history and the balance.
+#   maestro test e2e/add-expense.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+# GROUP must be a group of that user with exactly four members (the split is €1 / €2 / €3 / €4 of
+# €10, you pay and your share is €1, so your balance goes up by €9).
+appId: com.dedalit.settlr
+env:
+  GROUP: Flat 4B
+---
+- runFlow: subflows/sign-in.yaml
+- evalScript: ${output.description = 'Taxi ' + Date.now()}
+- tapOn: Groups
+- extendedWaitUntil:
+    visible: "${GROUP}\\..*"
+    timeout: 15000
+- tapOn: "${GROUP}\\..*"
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+    timeout: 15000
+- copyTextFrom:
+    id: group-balance
+- runScript:
+    file: scripts/read-balance.js
+    env:
+      NAME: before
+
+- tapOn:
+    id: group-add-expense
+- extendedWaitUntil:
+    visible:
+      id: add-expense-sheet
+    timeout: 10000
+- assertVisible: "Group: ${GROUP}"
+
+# Saving an empty form explains what's missing.
+- scrollUntilVisible:
+    element:
+      id: expense-save
+    direction: DOWN
+- tapOn:
+    id: expense-save
+- assertVisible: Add a description, e.g. "Dinner".
+- assertVisible: Enter the amount.
+- assertVisible: Enter the amount to see how it splits.
+- scrollUntilVisible:
+    element:
+      id: expense-description
+    direction: UP
+
+- tapOn:
+    id: expense-description
+- inputText: ${output.description}
+- tapOn:
+    id: expense-amount
+- inputText: "10,00"
+- runFlow: subflows/close-number-pad.yaml
+- tapOn: Amounts
+- scrollUntilVisible:
+    element:
+      id: expense-split-summary
+    direction: DOWN
+- assertVisible:
+    id: expense-split-summary
+    text: "€10.00 left to assign."
+
+# Custom amounts, in the order the members are listed (you first).
+- tapOn:
+    id: "split-amount-.*"
+    index: 0
+- inputText: "1"
+- runFlow: subflows/close-number-pad.yaml
+- tapOn:
+    id: "split-amount-.*"
+    index: 1
+- inputText: "2"
+- runFlow: subflows/close-number-pad.yaml
+- tapOn:
+    id: "split-amount-.*"
+    index: 2
+- inputText: "3,50"
+- runFlow: subflows/close-number-pad.yaml
+- assertVisible:
+    id: expense-split-summary
+    text: "€3.50 left to assign."
+- tapOn:
+    id: "split-amount-.*"
+    index: 3
+- inputText: "4,50"
+- runFlow: subflows/close-number-pad.yaml
+- assertVisible:
+    id: expense-split-summary
+    text: "€1.00 more than the total. Lower some amounts."
+- tapOn:
+    id: "split-amount-.*"
+    index: 2
+- eraseText: 10
+- inputText: "3"
+- runFlow: subflows/close-number-pad.yaml
+- tapOn:
+    id: "split-amount-.*"
+    index: 3
+- eraseText: 10
+- inputText: "4"
+- runFlow: subflows/close-number-pad.yaml
+- assertVisible:
+    id: expense-split-summary
+    text: The amounts add up to the total.
+- takeScreenshot: add-expense-sheet
+
+- scrollUntilVisible:
+    element:
+      id: expense-save
+    direction: DOWN
+- tapOn:
+    id: expense-save
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 15000
+
+# The new expense is the newest entry, and your balance went up by the €9 the others owe you.
+- scrollUntilVisible:
+    element:
+      text: "${output.description}, €10\\.00\\. You paid.*You lent €9\\.00\\."
+    direction: DOWN
+    timeout: 20000
+- takeScreenshot: group-history-after-expense
+- scrollUntilVisible:
+    element:
+      id: group-balance
+    direction: UP
+- copyTextFrom:
+    id: group-balance
+- runScript:
+    file: scripts/read-balance.js
+    env:
+      NAME: after
+- assertTrue:
+    condition: ${output.after - output.before == 900}
+    label: The balance went up by €9.00
+- takeScreenshot: group-after-expense

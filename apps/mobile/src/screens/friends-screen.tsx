@@ -10,7 +10,7 @@ export function FriendsScreen() {
   const router = useRouter();
   return (
     <>
-      <Screen testID="friends-screen">
+      <Screen title="Friends" testID="friends-screen">
         <EmptyState
           icon={{ ios: 'person.2', android: 'group' }}
           title="Friends"

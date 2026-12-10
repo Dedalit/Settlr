@@ -77,19 +77,22 @@ export function ListRow({
   const content = (
     <>
       {leading ? <View style={styles.leading}>{leading}</View> : null}
-      <View style={styles.texts}>
-        <Text tone={destructive ? 'danger' : 'primary'}>{title}</Text>
-        {subtitle ? (
-          <Text variant="subheadline" tone="secondary">
-            {subtitle}
+      {/* Texts and value wrap onto separate lines at large text sizes; the chevron stays put. */}
+      <View style={styles.middle}>
+        <View style={styles.texts}>
+          <Text tone={destructive ? 'danger' : 'primary'}>{title}</Text>
+          {subtitle ? (
+            <Text variant="subheadline" tone="secondary">
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+        {value ? (
+          <Text tone={valueTone} style={styles.value}>
+            {value}
           </Text>
         ) : null}
       </View>
-      {value ? (
-        <Text tone={valueTone} style={styles.value}>
-          {value}
-        </Text>
-      ) : null}
       {trailing}
       {chevron ? <Icon ios="chevron.right" android="chevron_right" size={14} color={colors.tertiaryText} /> : null}
     </>
@@ -134,13 +137,13 @@ const styles = StyleSheet.create({
     minHeight: sizes.row,
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
   leading: { flexShrink: 0 },
-  texts: { flex: 1, minWidth: 120, gap: 2 },
-  value: { flexShrink: 1, textAlign: 'right' },
+  middle: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.md, rowGap: 2 },
+  texts: { flexGrow: 1, flexShrink: 1, flexBasis: 120, gap: 2 },
+  value: { flexShrink: 1, marginLeft: 'auto', textAlign: 'right' },
   disabled: { opacity: 0.4 },
 });

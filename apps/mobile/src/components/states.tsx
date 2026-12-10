@@ -77,3 +77,49 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
 });
+
+/** The parts of a TanStack Query result the fallbacks need. */
+export interface QueryStatusLike {
+  data: unknown;
+  error: unknown;
+  status: 'pending' | 'error' | 'success';
+  fetchStatus: 'fetching' | 'paused' | 'idle';
+  isFetching: boolean;
+  refetch: () => unknown;
+}
+
+export interface QueryFallbackProps {
+  query: QueryStatusLike;
+  loadingLabel?: string;
+  /** What can't be shown while offline, e.g. "your groups". */
+  subject: string;
+}
+
+/**
+ * What to show while a query has no data: loading, offline (the request waits for the
+ * connection) or an error with a retry button. Renders nothing once there is data.
+ */
+export function QueryFallback({ query, loadingLabel, subject }: QueryFallbackProps) {
+  if (query.data !== undefined) return null;
+  if (query.status === 'pending' && query.fetchStatus === 'paused') {
+    return (
+      <EmptyState
+        icon={{ ios: 'wifi.slash', android: 'wifi_off' }}
+        title="You're offline"
+        message={`Connect to the internet to see ${subject}.`}
+      />
+    );
+  }
+  if (query.status === 'pending') return <LoadingState label={loadingLabel} />;
+  return <ErrorState error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />;
+}
+
+/** A short note when a refresh failed but older data is still on screen. */
+export function StaleDataNotice({ query }: { query: QueryStatusLike }) {
+  if (query.data === undefined || query.status !== 'error' || query.fetchStatus === 'paused') return null;
+  return (
+    <Text variant="footnote" tone="secondary" align="center" accessibilityRole="alert">
+      {`Couldn't refresh: ${errorMessage(query.error)} Showing what was loaded before.`}
+    </Text>
+  );
+}

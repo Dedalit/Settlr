@@ -45,7 +45,7 @@ export function SignInScreen() {
   }
 
   return (
-    <FormScreen testID="sign-in-screen">
+    <FormScreen title="Settlr" testID="sign-in-screen">
       <Text tone="secondary">Sign in to split expenses with friends and settle up.</Text>
 
       <View style={styles.fields}>
