@@ -1,0 +1,22 @@
+# The app is a standalone project with its own lockfile. It is not part of the
+# website's workspace (the repository root), so installing here never touches
+# the root lockfile, the website build or the Cloudflare deploy.
+packages: []
+minimumReleaseAgeExclude:
+  - '@expo/cli@58.1.24'
+  - '@expo/log-box@58.0.16'
+  - '@expo/metro-config@58.0.26'
+  - '@expo/metro-file-map@58.0.9'
+  - '@expo/router-server@58.0.26'
+  - babel-preset-expo@58.0.29
+  - expo-file-system@58.0.17
+  - expo@58.1.2
+  - '@expo/metro-runtime@58.0.19'
+  - '@expo/ui@58.1.1'
+  - expo-router@58.0.35
+  - expo-secure-store@58.0.4
+  - expo-status-bar@58.0.6
+# pnpm 11 blocks dependency build scripts unless listed here.
+# @parcel/watcher ships prebuilt binaries, so its fallback build isn't needed.
+allowBuilds:
+  '@parcel/watcher': false
