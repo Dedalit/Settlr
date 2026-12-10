@@ -69,6 +69,8 @@ Run against the local backend (`tools/local-backend`), with the app's `.env.loca
 a debug build on the simulator:
 
 ```bash
+export JAVA_HOME=$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home PATH=$JAVA_HOME/bin:$PATH
+maestro --device <id> test e2e/setup/disable-password-autofill.yaml   # once per simulator
 maestro --device <id> test e2e/sign-in-and-tabs.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/groups.yaml       -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/add-expense.yaml  -e EMAIL=u1@example.test -e PASSWORD='Password123!'
