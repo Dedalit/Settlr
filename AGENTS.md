@@ -39,7 +39,7 @@ pnpm deploy    # astro build && wrangler deploy (push to Cloudflare Workers)
 pnpm astro     # raw astro CLI passthrough
 ```
 
-No lint, typecheck, or test commands exist. `pnpm build` is the only verification gate — always run it after changes.
+No lint, typecheck, or test commands exist. `pnpm build` is the only verification gate — always run it after changes. API end-to-end checks run against the local test backend (`tools/local-backend`, see below).
 
 ## Stack
 
@@ -189,6 +189,10 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 `supabase/pending/` — migrations that must wait for a deploy. `users.email` and `users.phone` are empty (the originals are in `auth.users`); `hide_user_contact_details.sql` also removes the signed-in role's access to both columns. Apply it once the code that stopped reading those columns is live, then move it to `supabase/migrations/`.
 
 **Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Settlements must match a real balance (`can_record_settlement()`) and can't be edited or deleted (only `group_id, payer_id, payee_id, amount, note, client_id` can be inserted); only members can write to a group's activity; group creators can only add themselves and accepted friends; leaving a group is logged by a trigger, not by the API. Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
+
+## Local test backend (`tools/local-backend`)
+
+A Docker-free stand-in for the backend, for the API checks and the app's Maestro tests: Postgres 17 (schema = `tools/local-backend/sql/schema.sql` + `supabase/migrations/` + `supabase/drafts/`), PostgREST, a fake Supabase Auth on `:54321` and the built Worker (`dist/`) on `:8787`, with Expo push and Anthropic faked. Nothing reaches the hosted project. A standalone project like `apps/mobile` (own lockfile, excluded from the root `tsconfig.json`; never install it from the root). Inside it: `pnpm bootstrap`, `pnpm db:reset`, `pnpm start`, `pnpm test:api` (39 checks; run `pnpm build` at the root first), `pnpm stop`. Accounts `u1@example.test`…`u12@example.test` / `Password123!`, email codes `123456`. Ports and data folder are set with `SETTLR_*` variables (its `:54321` clashes with `supabase start`). When the production base schema changes outside a migration, update `sql/schema.sql`. Details: `tools/local-backend/README.md`.
 
 ## Known quirks
 
