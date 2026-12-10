@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthUser } from "./supabase";
 
 export interface UserRef {
   id: number;
@@ -14,8 +15,17 @@ export function displayName(
   return user?.full_name || user?.username || fallback;
 }
 
-// Middleware has already verified the session, so only the numeric profile id is looked up here.
-export async function getApiSession({ user, supabase }: App.Locals) {
+export interface ApiSession {
+  supabase: SupabaseClient;
+  // From the verified access token; `user.amr` says how and when the user signed in.
+  user: AuthUser;
+  // The caller's numeric users.id.
+  me: number;
+}
+
+// Middleware has already verified the session (cookie or bearer token), so only the numeric
+// profile id is looked up here.
+export async function getApiSession({ user, supabase }: App.Locals): Promise<ApiSession | null> {
   if (!user || !supabase) return null;
   const { data } = await supabase.from("users").select("id").eq("auth_id", user.id).single();
   if (!data?.id) return null;

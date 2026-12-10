@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { createClient } from "@/lib/supabase";
+import { json, jsonError } from "@/lib/http";
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   const formData = await request.formData();
@@ -12,14 +13,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const username = formData.get("username")?.toString();
 
   if (!email || !password || !fullName) {
-    return new Response(JSON.stringify({ success: false, message: "Tutti i campi obbligatori devono essere compilati." }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
+    return jsonError(400, "validation_failed", "Please fill in all required fields.");
   }
 
   const supabase = createClient({ request, cookies });
-  
+
   const { error } = await supabase.auth.signUp({
     email,
     password,
@@ -33,14 +31,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   });
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
+    return jsonError(400, "auth_failed", error.message);
   }
 
-  return new Response(JSON.stringify({ success: true, message: "Controlla la tua email per confermare l'account." }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  return json({ success: true, message: "Check your email to confirm your account." });
 };

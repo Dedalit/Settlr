@@ -34,7 +34,7 @@ export function SignUpForm({
     const confirmPassword = formData.get("confirmPassword")
 
     if (password !== confirmPassword) {
-      setErrorMsg("Le password non coincidono.")
+      setErrorMsg("Passwords don't match.")
       setLoading(false)
       return
     }
@@ -51,7 +51,7 @@ export function SignUpForm({
       const result = await response.json()
 
       if (!response.ok || !result.success) {
-        setErrorMsg(result.message || "Errore durante la registrazione.")
+        setErrorMsg(result.message || "Sign-up failed. Please try again.")
       } else {
         if (onSuccess) {
           onSuccess()
@@ -61,7 +61,7 @@ export function SignUpForm({
       }
     } catch (err) {
       console.error(err)
-      setErrorMsg("Si è verificato un errore di rete. Riprova.")
+      setErrorMsg("A network error occurred. Please try again.")
     } finally {
       setLoading(false)
     }
@@ -78,10 +78,10 @@ export function SignUpForm({
         </CardHeader>
         <CardContent className="px-0 pb-0">
           <form onSubmit={handleSubmit} className="px-1">
-            {/* Griglia principale a 2 colonne con un piccolo spazio di sicurezza ai lati */}
+            {/* Two-column grid with a little breathing room on the sides */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
 
-              {/* Nome completo */}
+              {/* Full name */}
               <Field className="sm:col-span-2">
                 <FieldLabel htmlFor="fullName" className="text-purple-100 text-xs">Full Name</FieldLabel>
                 <Input
@@ -97,12 +97,12 @@ export function SignUpForm({
               
               {/* Username */}  
               <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="username" className="text-purple-100 text-xs">Nickname / Username <span className="text-purple-300/75 text-[10px]">(Opzionale)</span></FieldLabel>
+                <FieldLabel htmlFor="username" className="text-purple-100 text-xs">Nickname / Username <span className="text-purple-300/75 text-[10px]">(Optional)</span></FieldLabel>
                 <Input
                   id="username"
                   name="username"
                   type="text"
-                  placeholder="es. NikTesla"
+                  placeholder="e.g. NikTesla"
                   className="bg-white/10 border-white/20 text-white placeholder:text-white/40 focus-visible:ring-purple-400 h-9 text-sm w-full"
                 />
               </Field>
@@ -120,7 +120,7 @@ export function SignUpForm({
                 />
               </Field>
 
-              {/* Telefono */}
+              {/* Phone */}
               <Field className="sm:col-span-2">
                 <FieldLabel htmlFor="phone" className="text-purple-100 text-xs">Phone Number <span className="text-purple-300/75 text-[10px]">(Optional)</span></FieldLabel>
                 <Input

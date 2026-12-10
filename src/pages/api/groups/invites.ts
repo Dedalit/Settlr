@@ -2,11 +2,12 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession, getUsersByIds } from "@/lib/database";
+import { json, jsonError, unauthorized } from "@/lib/http";
 
 // Pending group invites for the current user
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const { data, error } = await supabase
@@ -17,7 +18,7 @@ export const GET: APIRoute = async ({ locals }) => {
     .order("created_at", { ascending: false });
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
   const groupIds = [...new Set((data ?? []).map((i) => i.group_id))];
@@ -40,5 +41,5 @@ export const GET: APIRoute = async ({ locals }) => {
     created_at: i.created_at,
   }));
 
-  return new Response(JSON.stringify({ invites }));
+  return json({ invites });
 };

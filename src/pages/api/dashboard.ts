@@ -2,15 +2,16 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { displayName, getApiSession, getBalanceTotals, getSpendingSummary } from "@/lib/database";
+import { json, unauthorized } from "@/lib/http";
 
-const WEEKDAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
-const MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const [{ claims, debts, received, sent, pending_settls }, spending, { data: logRows }] = await Promise.all([
@@ -74,7 +75,5 @@ export const GET: APIRoute = async ({ locals }) => {
     return { name: actor, description, time: a.created_at, kind };
   });
 
-  return new Response(
-    JSON.stringify({ stats, weeklySpending, categorySpending, monthlyOverview, recentActivity })
-  );
+  return json({ stats, weeklySpending, categorySpending, monthlyOverview, recentActivity });
 };

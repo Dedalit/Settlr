@@ -2,19 +2,21 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession, isGroupMember, getUsersByIds } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
+import { sendPushesInBackground } from "@/lib/push";
 
 // Pending invites for a specific group (used by the invite modal to exclude already-invited users)
 export const GET: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid group" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid group");
   }
   if (!(await isGroupMember(supabase, groupId, me))) {
-    return new Response(JSON.stringify({ success: false, message: "You are not a member of this group" }), { status: 403 });
+    return jsonError(403, "not_a_member", "You are not a member of this group");
   }
 
   const { data, error } = await supabase
@@ -25,7 +27,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
     .order("created_at", { ascending: false });
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
   const users = await getUsersByIds(supabase, (data ?? []).map((i) => i.invitee_id));
@@ -37,37 +39,37 @@ export const GET: APIRoute = async ({ params, locals }) => {
     created_at: i.created_at,
   }));
 
-  return new Response(JSON.stringify({ invites }));
+  return json({ invites });
 };
 
 export const POST: APIRoute = async ({ params, request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid group" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid group");
   }
   if (!(await isGroupMember(supabase, groupId, me))) {
-    return new Response(JSON.stringify({ success: false, message: "You are not a member of this group" }), { status: 403 });
+    return jsonError(403, "not_a_member", "You are not a member of this group");
   }
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   const inviteeId = Number(body?.userId);
   if (!Number.isFinite(inviteeId) || inviteeId === me) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid user" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid user");
   }
 
   const { data: target } = await supabase.from("users").select("id").eq("id", inviteeId).single();
   if (!target) {
-    return new Response(JSON.stringify({ success: false, message: "User not found" }), { status: 404 });
+    return jsonError(404, "not_found", "User not found");
   }
 
   const { data: friendship } = await supabase
@@ -77,7 +79,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .eq("status", "accepted")
     .maybeSingle();
   if (!friendship) {
-    return new Response(JSON.stringify({ success: false, message: "You can only invite your friends" }), { status: 400 });
+    return jsonError(400, "not_friends", "You can only invite your friends");
   }
 
   const { data: existingMember } = await supabase
@@ -87,7 +89,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .eq("user_id", inviteeId)
     .maybeSingle();
   if (existingMember) {
-    return new Response(JSON.stringify({ success: false, message: "This user is already in the group" }), { status: 400 });
+    return jsonError(400, "already_member", "This user is already in the group");
   }
 
   const { data: existingInvite } = await supabase
@@ -98,7 +100,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .eq("status", "pending")
     .maybeSingle();
   if (existingInvite) {
-    return new Response(JSON.stringify({ success: false, message: "An invite is already pending for this user" }), { status: 400 });
+    return jsonError(400, "invite_pending", "An invite is already pending for this user");
   }
 
   const { data: groupRow } = await supabase.from("groups").select("group_name").eq("id", groupId).single();
@@ -110,7 +112,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .single();
 
   if (error || !invite) {
-    return new Response(JSON.stringify({ success: false, message: error?.message || "Could not send the invite" }), { status: 500 });
+    return jsonError(500, "server_error", error?.message || "Could not send the invite");
   }
 
   await supabase.rpc("create_notification", {
@@ -119,6 +121,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     notif_type: "group_invite",
     notif_payload: { group_id: groupId, group_name: groupRow?.group_name ?? "" },
   });
+  sendPushesInBackground(locals);
 
-  return new Response(JSON.stringify({ success: true, inviteId: invite.id }));
+  return json({ success: true, inviteId: invite.id });
 };

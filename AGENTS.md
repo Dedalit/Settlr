@@ -47,7 +47,7 @@ No lint, typecheck, or test commands exist. `pnpm build` is the only verificatio
 - **React 19** — `.tsx` islands hydrated with `client:load`; `.astro` files are server-only
 - **Tailwind CSS v4** — via `@tailwindcss/vite` plugin (not PostCSS); gradients use v4 syntax `bg-linear-to-*` (NOT v3's `bg-gradient-to-*`)
 - **shadcn/ui** — built on **Base UI** (not Radix); components in `src/components/ui/`
-- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax, Secure on https; set in `src/lib/supabase.ts`)
+- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions for the web (HttpOnly, SameSite=Lax, Secure on https; set in `src/lib/supabase.ts`); the mobile app sends `Authorization: Bearer <access token>` instead
 - **pnpm** — package manager; a stale `package-lock.json` exists, ignore it
 - **Node >= 22.23.4** required
 
@@ -65,11 +65,21 @@ No lint, typecheck, or test commands exist. `pnpm build` is the only verificatio
 Copy `.env.example` → `.env`. All env vars are Astro `PUBLIC_`-prefixed.
 NOTE: `.env` is **git-tracked** (it was committed before `.gitignore`'s `.env*` rule). Do not add secrets to it / don't assume it's ignored. `.env.local` does not exist.
 
+Worker secrets (never in `.env`, `wrangler.jsonc` or a commit): set with `pnpm dlx wrangler secret put <NAME>`, and locally in `.dev.vars` (git-ignored). Read them at runtime from `env` (`import { env } from "cloudflare:workers"`), never through `import.meta.env` (that is filled at build time from `.env`). Every feature that needs one turns itself off quietly when it's missing.
+
+| Secret | Used by |
+|---|---|
+| `SUPABASE_SECRET_KEY` | `src/lib/supabase-admin.ts` (`sb_secret_…`, skips RLS): only the push sender uses it. Never put the admin client in `locals` or use it to answer a request |
+| `EXPO_ACCESS_TOKEN` | push sending (Expo enhanced push security) |
+| `ANTHROPIC_API_KEY` | receipt scanning |
+
+Owner steps for these accounts and keys: `docs/mobile-setup.md`.
+
 ## Cloudflare deployment
 
 - **Target**: Cloudflare Workers (NOT Pages — the adapter dropped Pages support in v13). Worker name: `settlr` → `https://settlr.<account>.workers.dev`.
-- **Config**: `wrangler.jsonc` — `main` = `@astrojs/cloudflare/entrypoints/server`, assets served from `dist/` via the `ASSETS` binding with `not_found_handling: "404-page"`, `nodejs_compat` flag.
-- **Env vars**: the two `PUBLIC_*` Supabase keys live in `wrangler.jsonc` `vars` (they are public publishable keys) AND are inlined at build time from the git-tracked `.env`. Do NOT add real secrets to `wrangler.jsonc` — use `pnpm dlx wrangler secret put <NAME>` instead.
+- **Config**: `wrangler.jsonc` — `main` = `./src/worker.ts`, which re-exports the adapter's handler (`@astrojs/cloudflare/entrypoints/server`) and adds a `scheduled` handler: the cron trigger (`*/5 * * * *`) sends push notifications that are still waiting. Locally: `pnpm dev`, then `curl http://localhost:4321/cdn-cgi/local/scheduled`. Assets served from `dist/` via the `ASSETS` binding with `not_found_handling: "404-page"`, `nodejs_compat` flag. `ratelimits` defines `RECEIPT_SCAN_RATE_LIMITER` (5 scans/minute per user).
+- **Env vars**: the two `PUBLIC_*` Supabase keys live in `wrangler.jsonc` `vars` (they are public publishable keys) AND are inlined at build time from the git-tracked `.env`. Do NOT add real secrets to `wrangler.jsonc` — use `pnpm dlx wrangler secret put <NAME>` instead (see Environment).
 - **Sessions**: `session: false` is set in `astro.config.ts` (no Astro Sessions usage) so no KV namespace is auto-provisioned.
 - **Image service**: `imageService: 'passthrough'` — the app doesn't use Astro's image pipeline, so no Images binding is provisioned.
 - **Local preview**: `pnpm build && pnpm preview` runs the production Worker on `workerd`. `pnpm dlx wrangler deploy --dry-run` validates the bundle without uploading.
@@ -79,11 +89,11 @@ NOTE: `.env` is **git-tracked** (it was committed before `.gitignore`'s `.env*` 
 ## Routing & pages
 
 - `src/pages/` — Astro file-based routing; `404.astro` handles unmatched routes automatically (SSR)
-- `src/pages/api/` — API endpoints (`APIRoute` handlers), return JSON
-- `src/layouts/Layout.astro` — shared shell (`<html>`, head, body, `<slot />`); used by **all** pages
+- `src/pages/api/` — API endpoints (`APIRoute` handlers), return JSON (see API conventions)
+- `src/layouts/Layout.astro` — shared shell (`<html>`, head, body, `<slot />`); used by **all** pages. Optional `title` (default `"Settlr"`) and `description` props
 - `src/components/FallingReceipts.astro` — reusable lavalamp background with falling receipt animations; wraps content via `<slot />` and emits global CSS + keyframes via `<style is:global>`
 
-Pages: `index.astro`, `404.astro`, `auth/{signin,signup,forgot-password,update-password,callback}.astro`, and under `dashboard/`: `index`, `activity`, `friends`, `friends/[id]`, `groups`, `groups/[id]`, `settls`.
+Pages: `index.astro`, `404.astro`, `auth/{signin,signup,forgot-password,update-password,callback}.astro`, the public `privacy.astro`, `support.astro` and `delete-account.astro` (needed for the App Store / Google Play; they are drafts with `[BRACKETED]` placeholder constants at the top that must be filled in before publishing), and under `dashboard/`: `index`, `activity`, `friends`, `friends/[id]`, `groups`, `groups/[id]`, `settls`.
 
 ### Dashboard page pattern
 
@@ -114,27 +124,48 @@ The actual UI lives in React page components under `src/components/pages/` (`gro
 
 Centralized in `src/middleware.ts` (runs in the Cloudflare Workers runtime):
 
-1. Public routes bypass check: `/`, `/about`, `/auth/*`, `/api/auth/*`, static assets (note: `/about` is in the public list but no such page exists yet)
-2. All other routes require a valid Supabase session via `supabase.auth.getUser()`
-3. Unauthenticated → redirect to `/auth/signin?redirect=<path>`
-4. Verified `user` and the request's Supabase client attached to `context.locals.user` / `context.locals.supabase` (typed in `src/env.d.ts`, unset on public routes); responses get `Cache-Control: no-store`
+1. Public routes bypass check: `/`, `/about`, `/privacy`, `/support`, `/delete-account`, the `/auth/*` pages, `/api/auth/` (prefix, with the slash), `/api/app/config`, static assets (note: `/about` is in the public list but no such page exists yet)
+2. App version: a request with `X-Settlr-Platform: ios|android` and an `X-Settlr-App-Version` below `MINIMUM_APP_VERSION` (`src/lib/app-version.ts`) gets 426 `update_required` on every `/api/*` route except `/api/app/config`, which returns `{ minimumVersion: { ios, android } }`. The web never sends these headers.
+3. Two ways in. On `/api/*`, a request with an `Authorization` header is judged on that header alone (`Bearer <Supabase access token>`, the app); otherwise the session cookies are used (the web). Tokens are verified locally with `auth.getClaims()` (ES256, the project's public keys, cached), not with a call to Supabase Auth. Never log the header or the token.
+4. Failure: `/api/*` → JSON 401 `unauthorized` (with `WWW-Authenticate` for bearer requests), or 503 `auth_unavailable` if Supabase Auth couldn't be reached; pages → redirect to `/auth/signin?redirect=<path>`
+5. Success: `context.locals.user` is an `AuthUser` (`id`, `email`, `user_metadata`, `amr`, read from the verified token; `amr` says how and when the person signed in) and `context.locals.supabase` a client that runs as that user (cookie client, or `createTokenClient(token)` for the app). Typed in `src/env.d.ts`, unset on public routes. Responses get `Cache-Control: no-store`
 
 Two auth paths coexist (redundant):
-- **Astro Actions** (`src/actions/index.ts`) — `signUp`, `signIn`, `signOut`
-- **API Routes** (`src/pages/api/auth/*.ts`) — form-based signin, register, signout, forgot-password, update-password
+- **Astro Actions** (`src/actions/index.ts`) — `signUp`, `signIn`, `signOut` (unused)
+- **API Routes** (`src/pages/api/auth/*.ts`) — form-based signin, register, signout, forgot-password, update-password. Web only: the app talks to Supabase Auth directly.
+
+Sign-out is POST-only and `scope: "local"` (ends this browser's session only; the app and other browsers stay signed in). The token client has no stored session, so `auth.updateUser` / `auth.signOut` don't work on app requests: password changes and sign-out happen on the device.
 
 Email confirmation: `/auth/callback?token_hash=...&type=email` → verify OTP → redirect.
 Password reset flow: `forgot-password` (enter email) → API sends link → `update-password` (set new password with recovery token).
 
 ## Supabase clients & data layer
 
-`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, Astro Actions, and the public `auth/*` pages and `api/auth/*` routes. Everything behind the middleware reuses its client through `locals` instead of creating another: dashboard pages via `getServerUser(Astro.locals)`, API handlers via `getApiSession(locals)` from `src/lib/database.ts`, which returns `{ supabase, user, me }` (`me` = numeric `users.id`) or `null` → respond 401. Don't call `auth.getUser()` again in a protected handler. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
+`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, Astro Actions, and the public `auth/*` pages and `api/auth/*` routes — plus `createTokenClient(token)` and `verifyUser()` used by the middleware for app requests. Everything behind the middleware reuses its client through `locals` instead of creating another: dashboard pages via `getServerUser(Astro.locals)`, API handlers via `getApiSession(locals)` from `src/lib/database.ts`, which returns `{ supabase, user, me }` (`me` = numeric `users.id`) or `null` → respond 401. Don't call `auth.getUser()` again in a protected handler. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
 
 `src/lib/user.ts` — `getServerUser(Astro.locals)` reads the profile of the user middleware already verified and returns `{ name, email, avatar }` (or `null`).
 
-`src/lib/database.ts` — DB helpers for the API handlers. Table notes: `expenses` (the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`, `settlements`.
+`src/lib/database.ts` — DB helpers for the API handlers. Table notes: `expenses` (the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`, `settlements`. New expenses are written by the `create_expense()` function (expense, payer and splits in one transaction), not by three inserts.
 
 **Balances and totals come from Postgres functions** (`get_friend_balances`, `get_group_balances`, `get_group_summaries`, `get_balance_totals`, `get_spending_summary`), called through the typed wrappers in `database.ts`. Don't add up money from downloaded rows: the API returns at most 1,000 rows per query, so totals would silently be wrong. The wrappers throw on failure so an error becomes a 500 instead of a zero balance. The functions are `security invoker`, so RLS applies, and only `authenticated` may call them.
+
+## API conventions
+
+- **Responses**: use `json(body, init?)` and `jsonError(status, code, message, headers?)` from `src/lib/http.ts` (both set `Content-Type: application/json`; also `unauthorized()`, `invalidJson()`). Errors are `{ success: false, code, message }`: `message` is shown to people as is, `code` is for programs and never changes once released (add new codes, don't rename). Codes in use: `invalid_json`, `validation_failed`, `unauthorized`, `auth_failed`, `reauthentication_required`, `not_a_member`, `not_found`, `method_not_allowed`, `already_settled`, `request_exists`, `already_member`, `invite_pending`, `not_friends`, `outstanding_balance`, `client_id_conflict`, `update_required`, `server_error`, `delete_failed`, `auth_unavailable` (the list with meanings is `ApiErrorCode` in `http.ts`). Receipt scanning has its own codes in `src/lib/receipts.ts`.
+- **Shared types**: `src/lib/api-types.ts` holds the JSON shapes of every endpoint, for the handlers and the app. Types only, no imports (the app reads the file from outside its project). Changes are additive: add fields, don't rename or remove them.
+- **Retries (`clientId`)**: `POST /api/expenses` and `POST /api/settlements` accept an optional `clientId` (UUID, made once per user action and resent on retries). A request whose `clientId` this person already used returns the first result (`expenseId` / `settlementId`) with the same success body, without writing, logging activity or sending pushes again. Stored as `client_id`, unique per creator (`expenses.created_by`; `settlements.created_by`, which a trigger fills in). The replay check runs before validation, since the first request changes balances.
+- **Push**: after a handler creates notifications (`create_notification()`, or an expense, whose notifications come from a database trigger), call `sendPushesInBackground(locals)` from `src/lib/push.ts`. It sends after the response (`waitUntil`); the cron sweeper picks up anything missed and retries failures. Lock-screen texts never contain amounts.
+
+## Mobile app backend
+
+- **Push notifications** (`src/lib/push.ts`, `src/worker.ts`, `POST`/`DELETE /api/push/tokens`, `supabase/drafts/push.sql`): devices are in `push_tokens` (registered through `register_push_token()`, max 10 per person, a token moves to whoever registers it last). Notifications carry a `push_state`; `claim_push_notifications()` / `finish_push_notifications()` (service role only) make sure each is sent once. Needs `SUPABASE_SECRET_KEY` and `EXPO_ACCESS_TOKEN`. Signed-in users can only change `read` on notifications.
+- **Receipt scanning** (`POST /api/receipts/scan`, `src/lib/receipts.ts`): multipart image (JPEG/PNG/WebP, max 5 MB), read by `claude-haiku-5-5` (one `claude-sonnet-5-5` retry if the answer can't be parsed), returns a prefill; the image isn't stored. Needs `ANTHROPIC_API_KEY`; limited by the `RECEIPT_SCAN_RATE_LIMITER` binding (5/minute) and a daily quota of 30 per person (`claim_receipt_scan()`, `supabase/drafts/receipt_quota.sql`).
+- **Account deletion** (`DELETE /api/account`, the web account modal, the app, `/delete-account`): `delete_my_account()` (`supabase/drafts/account_deletion.sql`) anonymises the profile ("Deleted user") and the copies of the name, deletes friendships, invites, notifications and devices, and deletes the login, in one transaction. Shared expenses and settlements stay. Requires a sign-in in the last 10 minutes (`amr`), checked by the API and the function (403 `reauthentication_required`). Afterwards `users.auth_id` is NULL: skip such profiles in searches and notifications.
+- **Widget**: `GET /api/balances/summary` → `{ owedToYou, youOwe, net, people }` (top 3 open balances).
+
+## Mobile app (`apps/mobile`)
+
+Expo app (see `docs/mobile-plan.md`), a **separate project** with its own `package.json`, `pnpm-workspace.yaml` and lockfile. It isn't part of the website build: the root `tsconfig.json` excludes `apps`, and you must never install it from the root (no root `pnpm install` for it, no workspace link). Run its commands inside `apps/mobile` (`pnpm typecheck`, `pnpm test`, `pnpm lint`). It imports `src/lib/api-types.ts` as `@settlr/api-types`. `.gitignore` covers signing keys and credentials (`*.p8`, `*.p12`, `*.jks`, `*.keystore`, `credentials.json`, Firebase admin keys, `apps/mobile/.env*.local`).
 
 ## Components
 
@@ -153,9 +184,11 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 
 `supabase/migrations/` — starts with the December 2026 changes; earlier migrations and the original tables exist only in the hosted project, so `supabase start` doesn't recreate the full schema. There is one hosted project and no staging branch: migrations go straight to production. Apply a migration before deploying code that needs it.
 
+`supabase/drafts/` — SQL written for upcoming changes, not yet applied anywhere (`push.sql`, `expenses_atomic.sql`, `receipt_quota.sql`, `account_deletion.sql`, applied in that order). Agents write SQL here only, never against the hosted project; the owner tests a draft, applies it as a migration (before deploying the code that needs it) and moves it to `supabase/migrations/`.
+
 `supabase/pending/` — migrations that must wait for a deploy. `users.email` and `users.phone` are empty (the originals are in `auth.users`); `hide_user_contact_details.sql` also removes the signed-in role's access to both columns. Apply it once the code that stopped reading those columns is live, then move it to `supabase/migrations/`.
 
-**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Settlements must match a real balance (`can_record_settlement()`) and can't be edited or deleted; only members can write to a group's activity; group creators can only add themselves and accepted friends; leaving a group is logged by a trigger, not by the API. Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
+**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Settlements must match a real balance (`can_record_settlement()`) and can't be edited or deleted (only `group_id, payer_id, payee_id, amount, note, client_id` can be inserted); only members can write to a group's activity; group creators can only add themselves and accepted friends; leaving a group is logged by a trigger, not by the API. Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
 
 ## Known quirks
 

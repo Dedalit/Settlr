@@ -114,7 +114,8 @@ export const server = {
           cookies: context.cookies,
         });
 
-        await supabase.auth.signOut();
+        // "local" ends only this browser's session, like POST /api/auth/signout.
+        await supabase.auth.signOut({ scope: "local" });
         clearSession(context.cookies);
 
         return {

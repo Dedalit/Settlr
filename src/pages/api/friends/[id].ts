@@ -1,16 +1,17 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, fetchUserExpenses, getFriendBalances } from "@/lib/database";
+import { displayName, getApiSession, fetchUserExpenses, getFriendBalances, getUserName } from "@/lib/database";
+import { json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const friendId = Number(params.id);
   if (!Number.isFinite(friendId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid friend" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid friend");
   }
 
   const { data: friendship } = await supabase
@@ -21,7 +22,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
     .maybeSingle();
 
   if (!friendship) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const { data: friendRow } = await supabase
@@ -30,10 +31,10 @@ export const GET: APIRoute = async ({ params, locals }) => {
     .eq("id", friendId)
     .single();
   if (!friendRow) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
-  const [{ groupNames, expenses }, { data: settlements }, [friendBalance]] = await Promise.all([
+  const [{ groupNames, expenses }, { data: settlements }, [friendBalance], myName] = await Promise.all([
     fetchUserExpenses(supabase, me),
     supabase
       .from("settlements")
@@ -41,6 +42,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
       .or(`and(payer_id.eq.${me},payee_id.eq.${friendId}),and(payer_id.eq.${friendId},payee_id.eq.${me})`)
       .order("created_at", { ascending: false }),
     getFriendBalances(supabase, { friendId }),
+    getUserName(supabase, me),
   ]);
 
   const friend = {
@@ -105,5 +107,6 @@ export const GET: APIRoute = async ({ params, locals }) => {
 
   transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  return new Response(JSON.stringify({ friend, transactions }));
+  // The caller, so a new expense with this friend can include them.
+  return json({ friend, me: { id: me, name: myName }, transactions });
 };

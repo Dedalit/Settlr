@@ -16,6 +16,15 @@
 id_dsa
 id_rsa
 
+# App signing keys and service credentials (mobile app)
+*.p8
+*.p12
+*.jks
+*.keystore
+credentials.json
+*firebase-adminsdk*.json
+apps/mobile/.env*.local
+
 # ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 # BUILD ARTIFACTS & DISTRIBUTION
 # ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••

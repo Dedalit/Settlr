@@ -2,10 +2,11 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { displayName, getApiSession, getFriendBalances } from "@/lib/database";
+import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const [{ data: friendships }, friendBalances] = await Promise.all([
@@ -20,6 +21,7 @@ export const GET: APIRoute = async ({ locals }) => {
   const pendingIncoming = (friendships ?? []).filter((f) => f.status === "pending" && f.user_id_2 === me);
 
   const friendIds = accepted.map((f) => (f.user_id_1 === me ? f.user_id_2 : f.user_id_1));
+  const friendshipIds = new Map(accepted.map((f) => [f.user_id_1 === me ? f.user_id_2 : f.user_id_1, f.id]));
   const requestorIds = pendingIncoming.map((f) => f.user_id_1);
 
   const allIds = [...new Set([...friendIds, ...requestorIds])];
@@ -45,6 +47,8 @@ export const GET: APIRoute = async ({ locals }) => {
     return {
       id: fid,
       ...users[fid],
+      // Removing a friend deletes this friendship (DELETE /api/friendships/:friendship_id).
+      friendship_id: friendshipIds.get(fid),
       balance: b?.balance ?? 0,
       settls: b?.settls ?? 0,
       lastActive: b?.last_active ?? null,
@@ -62,5 +66,5 @@ export const GET: APIRoute = async ({ locals }) => {
     };
   });
 
-  return new Response(JSON.stringify({ friends, requests }));
+  return json({ friends, requests });
 };

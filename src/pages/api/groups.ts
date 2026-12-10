@@ -2,10 +2,11 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession, getGroupSummaries, logActivity } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
 
   const summaries = await getGroupSummaries(session.supabase);
   const groups = summaries.map((g) => ({
@@ -20,24 +21,24 @@ export const GET: APIRoute = async ({ locals }) => {
     lastActive: g.last_active,
   }));
 
-  return new Response(JSON.stringify({ groups }));
+  return json({ groups });
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   if (!name) {
-    return new Response(JSON.stringify({ success: false, message: "Group name is required" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Group name is required");
   }
 
   const { data: group, error } = await supabase
@@ -52,11 +53,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
     .single();
 
   if (error || !group) {
-    return new Response(JSON.stringify({ success: false, message: error?.message || "Could not create group" }), { status: 500 });
+    return jsonError(500, "server_error", error?.message || "Could not create group");
   }
 
   await supabase.from("group_members").insert({ user_id: me, group_id: group.id });
   await logActivity(supabase, me, "group_created", group.id, {});
 
-  return new Response(JSON.stringify({ success: true, group: { id: group.id, name: group.group_name } }));
+  return json({ success: true, group: { id: group.id, name: group.group_name } });
 };

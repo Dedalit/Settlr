@@ -21,7 +21,8 @@ type ActivityType =
 interface ActivityItemData {
   id: string
   type: ActivityType
-  group: string
+  // null for friend requests and other items that aren't about a group
+  group: string | null
   actor: string
   action: string
   amount?: number | string
@@ -146,7 +147,7 @@ export function Activity() {
                             <span className="font-semibold">{item.actor}</span>{" "}
                             <span className="text-muted-foreground">{item.action}</span>
                           </p>
-                          <p className="text-xs text-muted-foreground mt-0.5">{item.group}</p>
+                          {item.group && <p className="text-xs text-muted-foreground mt-0.5">{item.group}</p>}
                         </div>
                         {amount && (
                           <span className="text-sm font-semibold text-foreground whitespace-nowrap">{amount}</span>

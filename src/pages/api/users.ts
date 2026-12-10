@@ -2,14 +2,15 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { displayName, getApiSession } from "@/lib/database";
+import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ url, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const q = (url.searchParams.get("q") ?? "").trim();
-  if (!q) return new Response(JSON.stringify({ users: [] }));
+  if (!q) return json({ users: [] });
 
   // Quoted so that commas, parentheses and quotes in the search text can't change the filter.
   const like = `"%${q.replace(/[\\"]/g, "\\$&")}%"`;
@@ -18,6 +19,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
       .from("users")
       .select("id, full_name, username, avatar_url")
       .neq("id", me)
+      // Deleted accounts keep their profile (as "Deleted user") without a login.
+      .not("auth_id", "is", null)
       .or(`full_name.ilike.${like},username.ilike.${like}`)
       .limit(10),
     // Emails only match as a complete address. If the lookup fails, the name search still counts.
@@ -66,5 +69,5 @@ export const GET: APIRoute = async ({ url, locals }) => {
       requestSent: requestSent.has(u.id),
     }));
 
-  return new Response(JSON.stringify({ users }));
+  return json({ users });
 };
