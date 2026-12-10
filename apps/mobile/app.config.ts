@@ -36,6 +36,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     blockedPermissions: [
       'android.permission.READ_MEDIA_IMAGES',
       'android.permission.READ_MEDIA_VIDEO',
+      'android.permission.READ_MEDIA_AUDIO',
+      'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
       'android.permission.RECORD_AUDIO',
     ],
   },
@@ -54,6 +56,46 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-localization',
     'expo-image',
     'expo-status-bar',
+    [
+      'expo-notifications',
+      {
+        // Android only: the icon is drawn as a white silhouette, tinted with the brand colour.
+        icon: './assets/images/android-icon-monochrome.png',
+        color: '#6366f1',
+      },
+    ],
+    [
+      'expo-image-picker',
+      {
+        // Also the text for the document scanner, which uses the same camera permission.
+        cameraPermission:
+          'Settlr uses the camera to photograph receipts, so it can fill in the expense for you.',
+        // The system photo picker needs no permission, and Settlr never records audio.
+        photosPermission: false,
+        microphonePermission: false,
+      },
+    ],
+    [
+      'expo-widgets',
+      {
+        bundleIdentifier: 'com.dedalit.settlr.ExpoWidgetsTarget',
+        groupIdentifier: 'group.com.dedalit.settlr',
+        // iOS only until Expo SDK 59 (docs/mobile-plan.md).
+        enableAndroid: false,
+        widgets: [
+          {
+            // Must match the name in src/widgets/balance-widget.tsx.
+            name: 'BalanceWidget',
+            displayName: 'Balance',
+            description: 'See what you owe and what you’re owed.',
+            ios: {
+              supportedFamilies: ['systemSmall', 'systemMedium'],
+              initialLayout: './src/widgets/balance-widget.tsx',
+            },
+          },
+        ],
+      },
+    ],
   ],
   experiments: {
     typedRoutes: true,
