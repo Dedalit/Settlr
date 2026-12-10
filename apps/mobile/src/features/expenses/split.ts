@@ -165,19 +165,23 @@ export function formatPercentage(basisPoints: BasisPoints, locale: string): stri
   }
 }
 
-export interface ExpenseDraft {
+interface ExpenseDraftBase {
   description: string;
   total: Cents;
   payerId: number;
-  groupId: number;
   shares: readonly Share[];
   category?: string | null;
   clientId: string;
 }
 
+/** An expense in a group, or with a friend (the API uses or creates your two-person group). */
+export type ExpenseDraft = ExpenseDraftBase &
+  ({ groupId: number; friendId?: undefined } | { friendId: number; groupId?: undefined });
+
 /**
  * The POST /api/expenses body. People whose share is 0 are left out (they aren't part of the
- * expense); amounts are converted to euros here, at the boundary.
+ * expense); amounts are converted to euros here, at the boundary. A friend expense sends only
+ * `friendId`, never a `groupId`.
  */
 export function buildCreateExpenseRequest(draft: ExpenseDraft): CreateExpenseRequest {
   const splits = draft.shares
@@ -189,7 +193,7 @@ export function buildCreateExpenseRequest(draft: ExpenseDraft): CreateExpenseReq
     description: draft.description.trim(),
     amount: centsToEuros(draft.total),
     paidByUserId: draft.payerId,
-    groupId: draft.groupId,
+    ...(draft.friendId !== undefined ? { friendId: draft.friendId } : { groupId: draft.groupId }),
     splits,
     ...(draft.category ? { category: draft.category } : {}),
     clientId: draft.clientId,

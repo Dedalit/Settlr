@@ -1,0 +1,24 @@
+# On a friend's page: removes the friend (with the confirmation) and waits for the Friends list.
+appId: com.dedalit.settlr
+---
+- extendedWaitUntil:
+    visible:
+      id: friend-detail-screen
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: friend-remove
+      enabled: true
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: friend-remove
+- extendedWaitUntil:
+    visible: "Remove .*\\?"
+    timeout: 5000
+- tapOn: Remove
+- extendedWaitUntil:
+    visible:
+      id: friends-screen
+    timeout: 15000

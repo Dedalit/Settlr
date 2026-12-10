@@ -353,4 +353,22 @@ describe('buildCreateExpenseRequest', () => {
   it('refuses shares that do not add up', () => {
     expect(() => buildCreateExpenseRequest({ ...base, shares: [{ userId: 1, cents: 999 }] })).toThrow(RangeError);
   });
+
+  it('sends only friendId for an expense with a friend', () => {
+    const { groupId: _groupId, ...rest } = base;
+    const request = buildCreateExpenseRequest({
+      ...rest,
+      friendId: 8,
+      shares: [
+        { userId: 1, cents: 500 },
+        { userId: 8, cents: 500 },
+      ],
+    });
+    expect(request).toMatchObject({ friendId: 8, paidByUserId: 1, amount: 10 });
+    expect(request).not.toHaveProperty('groupId');
+    expect(request.splits).toEqual([
+      { userId: 1, amount: 5 },
+      { userId: 8, amount: 5 },
+    ]);
+  });
 });

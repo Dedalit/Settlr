@@ -1,5 +1,6 @@
 import DocumentScanner from '@expo/material-symbols/document_scanner.xml';
 import GroupAdd from '@expo/material-symbols/group_add.xml';
+import PersonAdd from '@expo/material-symbols/person_add.xml';
 import ReceiptLong from '@expo/material-symbols/receipt_long.xml';
 import SyncAlt from '@expo/material-symbols/sync_alt.xml';
 import { useRouter } from 'expo-router';
@@ -15,6 +16,7 @@ const ANDROID_ICONS: Record<AddAction['id'], number> = {
   'scan-receipt': DocumentScanner,
   'settle-up': SyncAlt,
   'create-group': GroupAdd,
+  'add-friend': PersonAdd,
 };
 
 /**

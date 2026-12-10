@@ -1,0 +1,16 @@
+# On the Friends tab: opens the Add friend sheet from the row under the list (scrolled to the middle
+# of the screen, clear of the tab bar).
+appId: com.dedalit.settlr
+---
+- scrollUntilVisible:
+    element:
+      id: friends-add-friend
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: friends-add-friend
+- extendedWaitUntil:
+    visible:
+      id: add-friend-sheet
+    timeout: 10000

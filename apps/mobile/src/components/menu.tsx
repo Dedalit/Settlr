@@ -28,16 +28,22 @@ export interface MenuProps {
   title?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
+  /**
+   * Opens on a long press instead of a tap: a context menu on iOS (taps still reach the trigger).
+   * On Android a long press only reaches the menu when the trigger doesn't handle touches itself.
+   */
+  openOnLongPress?: boolean;
 }
 
 /** Native popup menu (via @expo/ui). */
-export function Menu({ items, onSelect, children, title, style, testID }: MenuProps) {
+export function Menu({ items, onSelect, children, title, style, testID, openOnLongPress }: MenuProps) {
   const colorScheme = useColorScheme();
   return (
     <MenuView
       title={title}
       style={style}
       testID={testID}
+      shouldOpenOnLongPress={openOnLongPress}
       colorScheme={colorScheme ?? undefined}
       actions={items.map((item) => ({
         id: item.id,

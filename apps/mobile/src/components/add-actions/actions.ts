@@ -3,7 +3,7 @@ import type { Href } from 'expo-router';
 import type { SFSymbolName } from '../icon';
 
 export interface AddAction {
-  id: 'add-expense' | 'scan-receipt' | 'settle-up' | 'create-group';
+  id: 'add-expense' | 'scan-receipt' | 'settle-up' | 'create-group' | 'add-friend';
   title: string;
   iosIcon: SFSymbolName;
   href: Href;
@@ -27,6 +27,13 @@ export const CREATE_GROUP_ACTION: AddAction = {
   title: 'New group',
   iosIcon: 'person.3.sequence',
   href: '/create-group',
+};
+
+export const ADD_FRIEND_ACTION: AddAction = {
+  id: 'add-friend',
+  title: 'Add friend',
+  iosIcon: 'person.badge.plus',
+  href: '/add-friend',
 };
 
 export interface AddActionsProps {

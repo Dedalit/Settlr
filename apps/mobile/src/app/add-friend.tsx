@@ -1,5 +1,5 @@
-import { PlaceholderSheet } from '@/screens/sheets/placeholder-sheet';
+import { AddFriendSheet } from '@/screens/sheets/add-friend-sheet';
 
 export default function AddFriendRoute() {
-  return <PlaceholderSheet title="Add friend" message="Finding and adding friends comes with the Friends screens." />;
+  return <AddFriendSheet />;
 }

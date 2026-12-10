@@ -1,18 +1,19 @@
 # Adds an expense with a custom split from a group and checks it in the history and the balance.
 #   maestro test e2e/add-expense.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
-# GROUP must be a group of that user with exactly four members (the split is €1 / €2 / €3 / €4 of
-# €10, you pay and your share is €1, so your balance goes up by €9).
+# GROUP must be a group of that user with at least four members (the split is €1 / €2 / €3 / €4 of
+# €10 for the first four listed, you first, anyone else nothing; you pay and your share is €1, so
+# your balance goes up by €9).
 appId: com.dedalit.settlr
-env:
-  GROUP: Flat 4B
 ---
+# Default for GROUP (a flow's own env would override -e, so it's set here instead).
+- evalScript: "${output.group = typeof GROUP === 'undefined' || !GROUP ? 'Flat 4B' : GROUP}"
 - runFlow: subflows/sign-in.yaml
 - evalScript: ${output.description = 'Taxi ' + Date.now()}
 - tapOn: Groups
 - extendedWaitUntil:
-    visible: "${GROUP}\\..*"
+    visible: "${output.group}\\..*"
     timeout: 15000
-- tapOn: "${GROUP}\\..*"
+- tapOn: "${output.group}\\..*"
 - extendedWaitUntil:
     visible:
       id: group-balance
@@ -30,7 +31,7 @@ env:
     visible:
       id: add-expense-sheet
     timeout: 10000
-- assertVisible: "Group: ${GROUP}"
+- assertVisible: "Group: ${output.group}"
 
 # Saving an empty form explains what's missing.
 - scrollUntilVisible:

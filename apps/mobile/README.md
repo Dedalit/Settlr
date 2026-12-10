@@ -74,12 +74,20 @@ maestro --device <id> test e2e/setup/disable-password-autofill.yaml   # once per
 maestro --device <id> test e2e/sign-in-and-tabs.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/groups.yaml       -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/add-expense.yaml  -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/friends.yaml        -e EMAIL=u5@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/friend-expense.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!'
 ```
 
 `groups.yaml` opens "Flat 4B" (members, history, leaving refused while you owe money) and creates,
 renames and leaves a new group. `add-expense.yaml` adds a €10 expense split €1/€2/€3/€4 in "Flat 4B"
 and checks the history and that your balance went up by €9 (both change the local data; any number
 of runs works). Override the group with `-e GROUP=...`. Screenshot names must be plain names.
+
+`friends.yaml` sends u7 ("Elena Conti") a request, accepts it as u7, opens the new friend's page,
+removes the friend, asks again and declines that request as u5, so it ends where it started
+(`-e FRIEND_EMAIL= FRIEND_NAME= MY_NAME=` for other accounts). `friend-expense.yaml` adds a €10
+expense with "Paolo Greco" (`-e FRIEND=`) from his page and checks the history and that he owes €5
+more. A flow's own `env:` block would win over `-e`, so defaults are set with `evalScript` instead.
 
 ## Rules
 

@@ -28,8 +28,15 @@ import {
   formatPercentage,
   parsePercentage,
 } from '@/features/expenses/split';
+import {
+  type ExpenseParticipant,
+  type ExpenseTarget,
+  friendExpenseTarget,
+  groupExpenseTarget,
+  targetParams,
+} from '@/features/expenses/target';
+import { useFriend, useFriends } from '@/features/friends/hooks';
 import { useGroup, useGroups } from '@/features/groups/hooks';
-import type { GroupDetail, GroupMemberItem } from '@/features/groups/model';
 import { type Cents, formatAmountForInput, parseAmount, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
 import { spacing } from '@/theme';
@@ -51,11 +58,22 @@ export interface AddExpenseSheetProps {
   source?: string;
   /** Opened from a group: the group is chosen and can't be changed. */
   groupId?: number | null;
+  /** Opened from a friend: an expense between you and them, in your two-person group. */
+  friendId?: number | null;
 }
 
-export function AddExpenseSheet({ source, groupId: fixedGroupId = null }: AddExpenseSheetProps) {
-  const [pickedGroupId, setPickedGroupId] = useState<number | null>(null);
-  const groupId = fixedGroupId ?? pickedGroupId;
+type Pick = { kind: 'group' | 'friend'; id: number };
+
+export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId: fixedFriendId = null }: AddExpenseSheetProps) {
+  const [picked, setPicked] = useState<Pick | null>(null);
+  const fixed: Pick | null =
+    fixedGroupId !== null
+      ? { kind: 'group', id: fixedGroupId }
+      : fixedFriendId !== null
+        ? { kind: 'friend', id: fixedFriendId }
+        : null;
+  const target = fixed ?? picked;
+  const onChangeTarget = fixed === null ? () => setPicked(null) : undefined;
 
   if (source === 'scan') {
     return (
@@ -73,35 +91,42 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null }: AddExp
   return (
     <FormScreen testID="add-expense-sheet">
       <SheetHeader title="Add expense" closeTitle="Cancel" />
-      {groupId === null ? (
-        <GroupPicker onPick={setPickedGroupId} />
-      ) : (
+      {target === null ? (
+        <TargetPicker onPick={setPicked} />
+      ) : target.kind === 'group' ? (
         <GroupExpenseForm
-          // A different group starts a new form (and a new clientId).
-          key={groupId}
-          groupId={groupId}
-          onChangeGroup={fixedGroupId === null ? () => setPickedGroupId(null) : undefined}
+          // A different group or friend starts a new form (and a new clientId).
+          key={`group-${target.id}`}
+          groupId={target.id}
+          onChangeTarget={onChangeTarget}
         />
+      ) : (
+        <FriendExpenseForm key={`friend-${target.id}`} friendId={target.id} onChangeTarget={onChangeTarget} />
       )}
     </FormScreen>
   );
 }
 
-/** First step when the sheet is opened from the "+" menu. */
-function GroupPicker({ onPick }: { onPick: (id: number) => void }) {
+/** First step when the sheet is opened from the "+" menu: a group, or a friend. */
+function TargetPicker({ onPick }: { onPick: (pick: Pick) => void }) {
   const router = useRouter();
   const groups = useGroups();
+  const friends = useFriends();
   const { format } = useMoney();
 
   if (groups.data === undefined) {
     return <QueryFallback query={groups} subject="your groups" loadingLabel="Loading your groups" />;
   }
-  if (groups.data.length === 0) {
+  const friendList = friends.data?.friends ?? [];
+  if (groups.data.length === 0 && friendList.length === 0) {
+    if (friends.data === undefined) {
+      return <QueryFallback query={friends} subject="your friends" loadingLabel="Loading your friends" />;
+    }
     return (
       <EmptyState
         icon={{ ios: 'person.3', android: 'groups' }}
-        title="No groups yet"
-        message="Expenses belong to a group. Create one first, then add the expense to it."
+        title="No groups or friends yet"
+        message="Expenses belong to a group or are shared with a friend. Create a group or add a friend first."
         actionTitle="Create a group"
         onAction={() => {
           router.back();
@@ -111,29 +136,55 @@ function GroupPicker({ onPick }: { onPick: (id: number) => void }) {
     );
   }
   return (
-    <Section title="Choose a group">
-      {groups.data.map((group) => (
-        <ListRow
-          key={group.id}
-          title={group.name}
-          subtitle={`${group.memberCount === 1 ? '1 member' : `${group.memberCount} members`} · ${format(group.totalSpent)} spent`}
-          leading={<Avatar name={group.name} size={36} />}
-          onPress={() => onPick(group.id)}
-          accessibilityHint="Adds the expense to this group"
-          testID={`pick-group-${group.id}`}
-        />
-      ))}
-    </Section>
+    <>
+      {groups.data.length > 0 ? (
+        <Section title="Choose a group">
+          {groups.data.map((group) => (
+            <ListRow
+              key={group.id}
+              title={group.name}
+              subtitle={`${group.memberCount === 1 ? '1 member' : `${group.memberCount} members`} · ${format(group.totalSpent)} spent`}
+              leading={<Avatar name={group.name} size={36} />}
+              onPress={() => onPick({ kind: 'group', id: group.id })}
+              accessibilityHint="Adds the expense to this group"
+              testID={`pick-group-${group.id}`}
+            />
+          ))}
+        </Section>
+      ) : null}
+      {friendList.length > 0 ? (
+        <Section title={groups.data.length > 0 ? 'Or a friend' : 'Choose a friend'}>
+          {friendList.map((friend) => (
+            <ListRow
+              key={friend.id}
+              title={friend.name}
+              subtitle={friend.username ? `@${friend.username}` : undefined}
+              leading={<Avatar name={friend.name} imageUrl={friend.avatar} size={36} />}
+              onPress={() => onPick({ kind: 'friend', id: friend.id })}
+              accessibilityHint="Shares the expense between you and this friend"
+              testID={`pick-friend-${friend.id}`}
+            />
+          ))}
+        </Section>
+      ) : null}
+    </>
   );
 }
 
-function GroupExpenseForm({ groupId, onChangeGroup }: { groupId: number; onChangeGroup?: () => void }) {
+function GroupExpenseForm({ groupId, onChangeTarget }: { groupId: number; onChangeTarget?: () => void }) {
   const group = useGroup(groupId);
   // Your account tells which member is you: "Paid by" defaults to you, never to someone else.
   const me = useMe();
   if (!me.data) return <QueryFallback query={me} subject="your account" loadingLabel="Loading" />;
   if (!group.data) return <QueryFallback query={group} subject="this group" loadingLabel="Loading the group" />;
-  return <ExpenseForm group={group.data} onChangeGroup={onChangeGroup} />;
+  return <ExpenseForm target={groupExpenseTarget(group.data)} onChangeTarget={onChangeTarget} />;
+}
+
+/** You and the friend; the friend's page says who you are. */
+function FriendExpenseForm({ friendId, onChangeTarget }: { friendId: number; onChangeTarget?: () => void }) {
+  const friend = useFriend(friendId);
+  if (!friend.data) return <QueryFallback query={friend} subject="this friend" loadingLabel="Loading" />;
+  return <ExpenseForm target={friendExpenseTarget(friend.data)} onChangeTarget={onChangeTarget} />;
 }
 
 type Texts = Readonly<Record<number, string>>;
@@ -147,13 +198,13 @@ function parsedValues<T>(ids: readonly number[], texts: Texts, parse: (text: str
   return values;
 }
 
-function ExpenseForm({ group, onChangeGroup }: { group: GroupDetail; onChangeGroup?: () => void }) {
+function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChangeTarget?: () => void }) {
   const router = useRouter();
   const online = useIsOnline();
   const { format, locale, decimalSeparator } = useMoney();
   const create = useCreateExpense();
 
-  const members = group.members;
+  const members = target.participants;
   const memberIds = members.map((member) => member.id);
   const me = members.find((member) => member.isMe);
 
@@ -199,7 +250,7 @@ function ExpenseForm({ group, onChangeGroup }: { group: GroupDetail; onChangeGro
         description,
         total,
         payerId: payer,
-        groupId: group.id,
+        ...targetParams(target),
         shares: split.shares,
         category,
         clientId,
@@ -226,16 +277,16 @@ function ExpenseForm({ group, onChangeGroup }: { group: GroupDetail; onChangeGro
     <>
       <Section>
         <ListRow
-          title={group.name}
-          subtitle="Group"
-          leading={<Avatar name={group.name} size={32} />}
-          value={onChangeGroup ? 'Change' : undefined}
+          title={target.name}
+          subtitle={target.kind === 'group' ? 'Group' : 'Friend'}
+          leading={<Avatar name={target.name} imageUrl={target.avatar} size={32} />}
+          value={onChangeTarget ? 'Change' : undefined}
           valueTone="tint"
           chevron={false}
-          onPress={onChangeGroup}
-          accessibilityLabel={`Group: ${group.name}`}
-          accessibilityHint={onChangeGroup ? 'Choose another group' : undefined}
-          testID="expense-group"
+          onPress={onChangeTarget}
+          accessibilityLabel={target.kind === 'group' ? `Group: ${target.name}` : `With your friend ${target.name}`}
+          accessibilityHint={onChangeTarget ? 'Choose another group or friend' : undefined}
+          testID={target.kind === 'group' ? 'expense-group' : 'expense-friend'}
         />
       </Section>
 
@@ -339,7 +390,7 @@ function ExpenseForm({ group, onChangeGroup }: { group: GroupDetail; onChangeGro
 }
 
 interface ParticipantRowProps {
-  member: GroupMemberItem;
+  member: ExpenseParticipant;
   mode: SplitMode;
   checked: boolean;
   onToggle: () => void;
