@@ -1,11 +1,14 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { useUnreadCount } from '@/features/activity/hooks';
 import { useTheme } from '@/theme';
 
 // The four tabs. On iPad the tab bar can become a sidebar (sidebarAdaptable).
 // Each tab is a native stack; see (home,groups,friends,activity)/_layout.tsx.
 export default function AppTabsLayout() {
   const { colors } = useTheme();
+  // Unread notifications; cleared when the Activity tab is viewed.
+  const unread = useUnreadCount();
   return (
     <NativeTabs tintColor={colors.tint} sidebarAdaptable>
       <NativeTabs.Trigger name="(home)">
@@ -23,6 +26,10 @@ export default function AppTabsLayout() {
       <NativeTabs.Trigger name="(activity)">
         <NativeTabs.Trigger.Label>Activity</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'bell', selected: 'bell.fill' }} md="notifications" />
+        {/* Without a value the badge is hidden (`hidden` is ignored when there's a value). */}
+        <NativeTabs.Trigger.Badge hidden={unread === 0}>
+          {unread === 0 ? undefined : unread > 99 ? '99+' : String(unread)}
+        </NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
     </NativeTabs>
   );

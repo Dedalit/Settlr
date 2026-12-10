@@ -11,12 +11,15 @@ appId: com.dedalit.settlr
 - takeScreenshot: 01-sign-in
 - tapOn:
     id: sign-in-email
+    retryTapIfNoChange: true
 - inputText: ${EMAIL}
 - tapOn:
     id: sign-in-password
+    retryTapIfNoChange: true
 - inputText: ${PASSWORD}
 - tapOn:
     id: sign-in-submit
+    retryTapIfNoChange: true
 # iOS offers to save the password after the first sign-in. On iPhone Maestro can tap it by name;
 # on iPad the prompt lives outside the app's view tree (the app is hidden while it shows), so it is
 # dismissed by position.

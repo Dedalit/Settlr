@@ -1,0 +1,89 @@
+# Home against the local backend (seed data): the four totals in words, the three charts with
+# their text summaries, a friend with an open balance whose row opens their page, and recent
+# activity with "See all". Doesn't depend on amounts (other flows change them).
+#   maestro test e2e/home.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+# The user needs an open balance with a friend among their top three, and some activity.
+appId: com.dedalit.settlr
+---
+- runFlow: subflows/sign-in.yaml
+- extendedWaitUntil:
+    visible:
+      id: home-stats
+    timeout: 15000
+# The totals, each said in words (the tiles read as one sentence).
+- assertVisible:
+    id: home-stat-owed
+    text: "You're owed €.* across all groups\\."
+- assertVisible:
+    id: home-stat-owe
+    text: "You owe €.* across all groups\\."
+- assertVisible:
+    id: home-stat-net
+    text: "Net balance: (Overall, you're owed €.*|Overall, you owe €.*|You're all settled up)\\."
+- assertVisible:
+    id: home-stat-pending
+    text: "Pending: \\d+ shares? of your expenses others owe\\."
+- takeScreenshot: home-top
+
+# A friend with an open balance opens their page. (People you only share groups with are listed
+# too, without a page.) The rows are near the top, so no scrolling is needed.
+- assertVisible:
+    id: "home-friend-.*"
+    text: ".*\\. (Owes you|You owe them) €.*"
+- waitForAnimationToEnd
+# Taps a second time if the first one landed while the screen was still settling.
+- tapOn:
+    id: "home-friend-.*"
+    index: 0
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: friend-detail-screen
+    timeout: 10000
+- takeScreenshot: home-person
+# Tapping the selected tab goes back to the top of its stack.
+- tapOn:
+    text: Home
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: home-stats
+    timeout: 10000
+
+# The charts, each with a sentence that says what it shows.
+- scrollUntilVisible:
+    element:
+      id: home-chart-week
+    direction: DOWN
+- assertVisible:
+    id: home-chart-week-summary
+    text: "(You spent €.* this week.*|You haven't spent anything this week\\.)"
+- scrollUntilVisible:
+    element:
+      id: home-chart-categories-summary
+    direction: DOWN
+- assertVisible:
+    id: home-chart-categories-summary
+    text: "(Your groups spent €.* this month.*|No expenses in your groups this month yet\\.)"
+- scrollUntilVisible:
+    element:
+      id: home-chart-months-summary
+    direction: DOWN
+- assertVisible:
+    id: home-chart-months-summary
+    text: "(Your groups spent €.* in the last 6 months.*|Nothing was spent or settled.*)"
+- takeScreenshot: home-charts
+
+# Recent activity and "See all", which switches to the Activity tab.
+- scrollUntilVisible:
+    element:
+      id: home-see-all-activity
+    direction: DOWN
+- assertVisible: "Recent activity|RECENT ACTIVITY"
+- tapOn:
+    id: home-see-all-activity
+- extendedWaitUntil:
+    visible:
+      id: activity-screen
+    timeout: 10000
+

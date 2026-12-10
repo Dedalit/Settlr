@@ -11,12 +11,15 @@ appId: com.dedalit.settlr
     timeout: 60000
 - tapOn:
     id: sign-in-email
+    retryTapIfNoChange: true
 - inputText: ${EMAIL}
 - tapOn:
     id: sign-in-password
+    retryTapIfNoChange: true
 - inputText: ${PASSWORD}
 - tapOn:
     id: sign-in-submit
+    retryTapIfNoChange: true
 - extendedWaitUntil:
     notVisible:
       id: sign-in-screen

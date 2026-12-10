@@ -1,24 +1,80 @@
-import { useState } from 'react';
+import { useIsFocused } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
 
 import { AddActions } from '@/components/add-actions';
 import { Screen } from '@/components/screen';
-import { SegmentedControl } from '@/components/segmented-control';
-import { EmptyState } from '@/components/states';
+import { Section } from '@/components/section';
+import { SelectRow } from '@/components/select-row';
+import { EmptyState, QueryFallback, StaleDataNotice } from '@/components/states';
+import { useActivityFeed, useMarkReadWhileViewing } from '@/features/activity/hooks';
+import {
+  ACTIVITY_FILTERS,
+  countText,
+  type ActivityFilter,
+  filterEntries,
+  filterOption,
+  groupByDay,
+} from '@/features/activity/model';
+import { useMoney } from '@/features/money';
+import { useRefresh } from '@/features/query/use-refresh';
 
-const FILTERS = ['All', 'Expenses', 'Settlements'] as const;
+import { ActivityRow } from './activity/activity-row';
+import { FILTER_ICONS } from './activity/filters';
 
-// Placeholder: the activity feed comes in Milestone 3.
 export function ActivityScreen() {
-  const [filter, setFilter] = useState(0);
+  const [filter, setFilter] = useState<ActivityFilter>('all');
+  const { locale } = useMoney();
+  const feed = useActivityFeed();
+  const { refreshing, onRefresh } = useRefresh(feed.refetch);
+  // Viewing the tab marks your notifications as read (and clears the tab's badge).
+  useMarkReadWhileViewing(useIsFocused());
+
+  const option = filterOption(filter);
+  const shown = useMemo(() => (feed.entries ? filterEntries(feed.entries, filter) : undefined), [feed.entries, filter]);
+  const days = useMemo(() => (shown ? groupByDay(shown, locale) : undefined), [shown, locale]);
+
+  function choose(id: string) {
+    const next = ACTIVITY_FILTERS.find((item) => item.id === id);
+    if (!next) return;
+    setFilter(next.id);
+    if (feed.entries) {
+      const count = filterEntries(feed.entries, next.id).length;
+      AccessibilityInfo.announceForAccessibility(`${next.title}: ${countText(count, next.id)}`);
+    }
+  }
+
   return (
     <>
-      <Screen title="Activity" testID="activity-screen">
-        <SegmentedControl segments={FILTERS} selectedIndex={filter} onChange={setFilter} />
-        <EmptyState
-          icon={{ ios: 'bell', android: 'notifications' }}
-          title="Activity"
-          message={`${FILTERS[filter]}: expenses, settlements, invites and friend requests will show here.`}
-        />
+      <Screen title="Activity" testID="activity-screen" refreshing={refreshing} onRefresh={onRefresh}>
+        <Section footer={shown && shown.length > 0 ? countText(shown.length, filter) : undefined}>
+          <SelectRow
+            label="Show"
+            options={ACTIVITY_FILTERS.map((item) => ({ id: item.id, title: item.title, ...FILTER_ICONS[item.id] }))}
+            selectedId={filter}
+            onSelect={choose}
+            testID="activity-filter"
+          />
+        </Section>
+
+        {days === undefined ? (
+          <QueryFallback query={feed.query} subject="your activity" loadingLabel="Loading your activity" />
+        ) : days.length === 0 ? (
+          <EmptyState
+            icon={{ ios: 'bell', android: 'notifications' }}
+            title={option.emptyTitle}
+            message={option.emptyMessage}
+          />
+        ) : (
+          days.map((day) => (
+            <Section key={day.key} title={day.title}>
+              {day.entries.map((entry) => (
+                <ActivityRow key={entry.key} entry={entry} />
+              ))}
+            </Section>
+          ))
+        )}
+        <StaleDataNotice query={feed.query} />
       </Screen>
       <AddActions />
     </>
