@@ -64,7 +64,7 @@ appId: com.dedalit.settlr
 # The expense is the newest entry, and the friend owes you €5.00 more.
 - scrollUntilVisible:
     element:
-      text: "${output.description}\\. You paid.*You lent €5\\.00\\."
+      text: "${output.description}\\. You paid €10\\.00.*You lent €5\\.00\\."
     direction: DOWN
     timeout: 20000
 - takeScreenshot: friend-history-after-expense

@@ -36,7 +36,8 @@ export function useUnreadCount(): number {
 
 /**
  * The activity feed (GET /api/activity) as entries, newest first, with links to the group or
- * friend they're about where that can be told (from your notifications and your groups).
+ * friend they're about. Your notifications and groups are only needed for the links when the API
+ * doesn't send the ids (see entryLink).
  * `query` is the feed's own query, for the loading, offline and error states.
  */
 export function useActivityFeed() {

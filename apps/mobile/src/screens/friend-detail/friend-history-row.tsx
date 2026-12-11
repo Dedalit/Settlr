@@ -3,12 +3,22 @@ import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Icon, type MaterialSymbolName, type SFSymbolName } from '@/components/icon';
 import { Text } from '@/components/text';
 import { formatShortDate } from '@/features/dates/dates';
-import { type FriendHistoryItem, friendSettlementTitle, friendShareWording } from '@/features/friends/model';
+import { categoryLabel, categoryOption } from '@/features/expenses/categories';
+import {
+  type FriendHistoryItem,
+  friendExpensePaid,
+  friendSettlementTitle,
+  friendShareWording,
+} from '@/features/friends/model';
 import { useMoney } from '@/features/money';
 import { sizes, spacing, useTheme } from '@/theme';
 
 /** Above this text size the amount goes under the description instead of beside it. */
 const STACK_FONT_SCALE = 1.35;
+
+function joined(...parts: (string | null | undefined)[]): string {
+  return parts.filter(Boolean).join(' · ');
+}
 
 /** One expense or settlement between you and a friend. */
 export function FriendHistoryRow({ item, friendName }: { item: FriendHistoryItem; friendName: string }) {
@@ -20,22 +30,25 @@ export function FriendHistoryRow({ item, friendName }: { item: FriendHistoryItem
 
   let icon: { ios: SFSymbolName; android: MaterialSymbolName };
   let title: string;
-  let detail: string;
+  let details: string[];
   let amount: { text: string; tone: 'primary' | 'positive' | 'negative' | 'secondary' };
   let label: string;
 
   if (item.kind === 'expense') {
-    const payer = item.paidByYou ? 'You' : friendName;
+    const option = categoryOption(item.category);
+    const category = categoryLabel(item.category);
+    const paid = friendExpensePaid(item, friendName, format);
     const part = friendShareWording(item, format);
-    icon = { ios: 'receipt', android: 'receipt_long' };
+    icon = option ? { ios: option.ios, android: option.android } : { ios: 'receipt', android: 'receipt_long' };
     title = item.description;
-    detail = [`${payer} paid`, item.group, date].filter(Boolean).join(' · ');
+    details = [joined(paid, category), joined(item.group, date)];
     amount = part;
-    label = `${title}. ${payer} paid${item.group ? ` in ${item.group}` : ''}${date ? ` on ${date}` : ''}. ${part.text}.`;
+    const where = `${item.group ? ` in ${item.group}` : ''}${date ? ` on ${date}` : ''}`;
+    label = `${title}. ${paid}${category ? `, ${category}${where ? ',' : ''}` : ''}${where}. ${part.text}.`;
   } else {
     icon = { ios: 'arrow.left.arrow.right', android: 'sync_alt' };
     title = friendSettlementTitle(item, friendName);
-    detail = ['Settled up', item.group, date].filter(Boolean).join(' · ');
+    details = [joined('Settled up', item.group, date)];
     amount = { text: format(item.amount), tone: 'primary' };
     label = `${title} ${amount.text}${item.group ? ` in ${item.group}` : ''}${date ? ` on ${date}` : ''}. Settlement.`;
   }
@@ -54,9 +67,11 @@ export function FriendHistoryRow({ item, friendName }: { item: FriendHistoryItem
       )}
       <View style={stacked ? styles.textsStacked : styles.texts}>
         <Text>{title}</Text>
-        <Text variant="subheadline" tone="secondary">
-          {detail}
-        </Text>
+        {details.filter(Boolean).map((line) => (
+          <Text key={line} variant="subheadline" tone="secondary">
+            {line}
+          </Text>
+        ))}
       </View>
       <Text
         variant="subheadline"

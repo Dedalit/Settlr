@@ -4,7 +4,7 @@
 
 import type { BalancesSummaryResponse, DashboardResponse } from '@settlr/api-types';
 
-import { categoryOption } from '@/features/expenses/categories';
+import { categoryLabel } from '@/features/expenses/categories';
 import { type Cents, eurosToCents } from '@/features/money';
 
 type Format = (cents: Cents) => string;
@@ -113,10 +113,6 @@ export function mondayFirstWeekday(time: number): number {
   return (new Date(time).getDay() + 6) % 7;
 }
 
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 /**
  * This month's categories: names from older expenses ("Food") and new ones ("food") are merged,
  * labelled like the add-expense form, sorted largest first, and anything past the first few
@@ -129,7 +125,7 @@ export function toCategories(rows: DashboardResponse['categorySpending']): Categ
     if (cents <= 0) continue;
     const raw = (row.name ?? '').trim();
     const key = raw.toLowerCase() || 'other';
-    const label = categoryOption(key)?.label ?? (raw ? capitalize(raw) : 'Other');
+    const label = categoryLabel(raw) ?? 'Other';
     const entry = merged.get(key);
     if (entry) entry.cents += cents;
     else merged.set(key, { label, cents });

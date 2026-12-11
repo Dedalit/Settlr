@@ -60,7 +60,33 @@ describe('entrySentence', () => {
   });
 });
 
-describe('entryLink', () => {
+describe('entryLink with ids from the API', () => {
+  // Data that would link the entries by name or notification: the ids win over it.
+  const context = {
+    notifications: [notification({ id: 1, type: 'friend_request_accepted', actor_id: 4 })],
+    groups,
+  };
+  const ids = { groupId: null, actorId: 2, friendId: null };
+
+  it('opens the group', () => {
+    expect(entryLink(item({ ...ids, id: '41', groupId: 21, group: 'Barcelona' }), context)).toEqual({ kind: 'group', id: 21 });
+    expect(entryLink(item({ ...ids, id: 'n-9', type: 'group_invite_accepted', groupId: 3 }), {})).toEqual({ kind: 'group', id: 3 });
+  });
+
+  it('opens the friend', () => {
+    const accepted = { ...ids, id: 'n-1', type: 'friend_request_accepted' as const, group: null };
+    expect(entryLink(item({ ...accepted, friendId: 7 }), context)).toEqual({ kind: 'friend', id: 7 });
+    // A request you accepted.
+    expect(entryLink(item({ ...accepted, type: 'friend_request', friendId: 7 }), {})).toEqual({ kind: 'friend', id: 7 });
+  });
+
+  it('makes no link when there is nothing to open, whatever the other data says', () => {
+    expect(entryLink(item({ ...ids, id: '41', group: 'Flat 4B' }), context)).toBeNull();
+    expect(entryLink(item({ ...ids, id: 'n-1', type: 'friend_request_accepted', group: null }), context)).toBeNull();
+  });
+});
+
+describe('entryLink without ids (older API)', () => {
   const notifications = [
     notification({ id: 1, payload: { group_id: 13, group_name: 'Barcelona' } }),
     notification({ id: 2, type: 'friend_request_accepted', actor_id: 4 }),

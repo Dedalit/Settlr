@@ -54,9 +54,10 @@ function FriendContent({ friend }: { friend: FriendDetail }) {
   const online = useIsOnline();
   const { format } = useMoney();
   const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE);
-  // The page doesn't carry the friendship id that removing needs; the friends list does.
-  const friends = useFriends();
-  const friendshipId = friends.data?.friends.find((item) => item.id === friend.id)?.friendshipId;
+  // Removing needs the friendship id. An older API doesn't send it here; the friends list has it.
+  const friends = useFriends({ enabled: friend.friendshipId === null });
+  const friendshipId =
+    friend.friendshipId ?? friends.data?.friends.find((item) => item.id === friend.id)?.friendshipId;
   const { confirm: confirmRemove, isPending: removing } = useConfirmRemoveFriend();
   const forgetFriend = useForgetFriend();
   const removed = useRef(false);

@@ -33,5 +33,13 @@ const allCategoriesListed: [Missing] extends [never] ? true : Missing = true;
 void allCategoriesListed;
 
 export function categoryOption(value: string | null | undefined): CategoryOption | null {
-  return CATEGORIES.find((option) => option.value === value) ?? null;
+  const key = value?.trim().toLowerCase();
+  return CATEGORIES.find((option) => option.value === key) ?? null;
+}
+
+/** A category's name, also for older expenses, where it can be any text ("home" is "Home"). */
+export function categoryLabel(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  if (!text) return null;
+  return categoryOption(text)?.label ?? text.charAt(0).toUpperCase() + text.slice(1);
 }

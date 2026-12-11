@@ -86,6 +86,10 @@ export interface ActivityEntry {
   link: ActivityLink;
 }
 
+/**
+ * Used to work out links when the API doesn't send the ids (`groupId`, `friendId`), i.e. when it
+ * was deployed before they were added.
+ */
 export interface LinkContext {
   /** Your notifications (GET /api/notifications): they carry the group and the person's id. */
   notifications?: readonly Pick<AppNotification, 'id' | 'type' | 'actor_id' | 'payload'>[];
@@ -146,7 +150,22 @@ function groupLinkByName(name: string | null, groups: LinkContext['groups']): Ac
   return matches.length === 1 ? { kind: 'group', id: matches[0]!.id } : null;
 }
 
-export function entryLink(item: Pick<ActivityItem, 'id' | 'type' | 'group'>, context: LinkContext): ActivityLink {
+type LinkItem = Pick<ActivityItem, 'id' | 'type' | 'group' | 'groupId' | 'friendId'>;
+
+/** What an entry opens: the friend or group the API names, or null when there's nothing to open. */
+export function entryLink(item: LinkItem, context: LinkContext): ActivityLink {
+  // The ids are null when you can't open the page (a group you left, someone who isn't a friend).
+  if (item.groupId !== undefined || item.friendId !== undefined) {
+    const friendId = item.friendId ?? null;
+    if (friendId !== null) return { kind: 'friend', id: friendId };
+    const groupId = item.groupId ?? null;
+    return groupId === null ? null : { kind: 'group', id: groupId };
+  }
+  return guessLink(item, context);
+}
+
+/** The link as far as your notifications and groups tell, for an API that doesn't send the ids. */
+function guessLink(item: LinkItem, context: LinkContext): ActivityLink {
   if (item.id.startsWith('n-')) {
     const notificationId = positiveId(item.id.slice(2));
     const notification = context.notifications?.find((entry) => entry.id === notificationId);

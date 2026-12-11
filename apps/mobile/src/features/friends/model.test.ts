@@ -6,6 +6,7 @@ import { friendErrorMessage } from './errors';
 import {
   friendBalance,
   friendBalanceHeadline,
+  friendExpensePaid,
   friendSettlementTitle,
   friendShareWording,
   looksLikeEmail,
@@ -60,6 +61,7 @@ describe('toFriends', () => {
 });
 
 describe('toFriendDetail', () => {
+  // As sent by an API from before payerId, total, category and friendship_id were added.
   const response: FriendDetailResponse = {
     friend: { id: 8, name: 'Paolo Greco', avatar: null, username: 'paolo', balance: 7.5 },
     me: { id: 5, name: 'Sara Gallo' },
@@ -120,6 +122,7 @@ describe('toFriendDetail', () => {
       name: 'Paolo Greco',
       username: 'paolo',
       balance: 750,
+      friendshipId: null,
       me: { id: 5, name: 'Sara Gallo' },
     });
   });
@@ -135,7 +138,13 @@ describe('toFriendDetail', () => {
     expect(byKey.get('e-12')).toMatchObject({ description: 'Expense', share: 0, group: null });
   });
 
-  it('tells who paid a settlement', () => {
+  it('has no total or category when the API does not send them', () => {
+    for (const item of detail.history) {
+      if (item.kind === 'expense') expect(item).toMatchObject({ total: null, category: null });
+    }
+  });
+
+  it('takes who paid a settlement from the sentence when the API does not send the payer', () => {
     const byKey = new Map(detail.history.map((item) => [item.key, item]));
     const mine = byKey.get('s-3') as SettlementItem;
     const theirs = byKey.get('s-4') as SettlementItem;
@@ -143,6 +152,76 @@ describe('toFriendDetail', () => {
     expect(theirs).toMatchObject({ paidByYou: false, amount: 100, createdAt: null });
     expect(friendSettlementTitle(mine, 'Paolo')).toBe('You paid Paolo');
     expect(friendSettlementTitle(theirs, 'Paolo')).toBe('Paolo paid you');
+  });
+});
+
+describe('toFriendDetail with payers, totals and categories', () => {
+  const base = { group: 'Flat 4B', date: '2026-12-08T10:00:00Z' };
+  const detail = toFriendDetail({
+    friend: { id: 8, name: 'Paolo Greco', avatar: null, username: null, friendship_id: 24, balance: 0 },
+    me: { id: 5, name: 'Sara Gallo' },
+    transactions: [
+      {
+        ...base,
+        id: 'e-1',
+        kind: 'expense',
+        description: 'Dinner — split with Paolo Greco',
+        amount: 15,
+        direction: 'you-paid',
+        payerId: 5,
+        total: 30,
+        category: 'food',
+      },
+      {
+        ...base,
+        id: 'e-2',
+        kind: 'expense',
+        description: 'Taxi — your share',
+        amount: 2.5,
+        direction: 'you-owe',
+        payerId: 8,
+        total: 10.01,
+        category: '',
+      },
+      // The payer wins over the sentence, which an API change could reword.
+      {
+        ...base,
+        id: 's-1',
+        kind: 'settlement',
+        description: 'A payment',
+        amount: 20,
+        direction: 'settled',
+        payerId: 5,
+        total: null,
+        category: null,
+      },
+      {
+        ...base,
+        id: 's-2',
+        kind: 'settlement',
+        description: 'You settled up with Paolo Greco',
+        amount: 1,
+        direction: 'settled',
+        payerId: 8,
+        total: null,
+        category: null,
+      },
+    ],
+  });
+  const byKey = new Map(detail.history.map((item) => [item.key, item]));
+
+  it('keeps the friendship, for removing the friend', () => {
+    expect(detail.friendshipId).toBe(24);
+  });
+
+  it('keeps the whole expense in cents and its category', () => {
+    expect(byKey.get('e-1')).toMatchObject({ paidByYou: true, total: 3000, share: 1500, category: 'food' });
+    expect(byKey.get('e-2')).toMatchObject({ paidByYou: false, total: 1001, share: 250, category: null });
+  });
+
+  it('takes who paid a settlement from the payer', () => {
+    expect(byKey.get('s-1')).toMatchObject({ kind: 'settlement', paidByYou: true, amount: 2000 });
+    expect(byKey.get('s-2')).toMatchObject({ kind: 'settlement', paidByYou: false, amount: 100 });
   });
 });
 
@@ -182,8 +261,26 @@ describe('wording', () => {
     expect(friendBalanceHeadline(0, 'Anna', format).text).toBe("You're settled up");
   });
 
+  const item: ExpenseItem = {
+    kind: 'expense',
+    key: 'e-1',
+    description: 'x',
+    group: null,
+    createdAt: null,
+    paidByYou: true,
+    total: 1000,
+    category: null,
+    share: 250,
+  };
+
+  it('says who paid an expense and how much', () => {
+    expect(friendExpensePaid(item, 'Anna', format)).toBe('You paid €10.00');
+    expect(friendExpensePaid({ ...item, paidByYou: false }, 'Anna', format)).toBe('Anna paid €10.00');
+    expect(friendExpensePaid({ ...item, total: null }, 'Anna', format)).toBe('You paid');
+    expect(friendExpensePaid({ ...item, total: null, paidByYou: false }, 'Anna', format)).toBe('Anna paid');
+  });
+
   it('says your part in an expense', () => {
-    const item: ExpenseItem = { kind: 'expense', key: 'e-1', description: 'x', group: null, createdAt: null, paidByYou: true, share: 250 };
     expect(friendShareWording(item, format)).toEqual({ text: 'You lent €2.50', tone: 'positive' });
     expect(friendShareWording({ ...item, paidByYou: false }, format)).toEqual({ text: 'You borrowed €2.50', tone: 'negative' });
     expect(friendShareWording({ ...item, share: 0 }, format).text).toBe('Nothing lent');

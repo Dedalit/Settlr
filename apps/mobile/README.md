@@ -33,6 +33,8 @@ src/
     (auth)/               sign in, sign up, email code, forgot password, reset code, new password
     (app)/_layout.tsx     NativeTabs: Home, Groups, Friends, Activity (sidebar on iPad)
     (app)/(home,groups,friends,activity)/   one stack per tab; shared /groups/[id], /friends/[id]
+    (app)/(home)/, (groups)/, ...           each tab's first screen (never in the shared folder: the
+                          same URL in several tabs opens the wrong tab when the app starts)
     add-expense.tsx ...   form sheets on the root stack (add-expense, create-group, rename-group, ...)
   screens/      screen components (written once for iOS and Android)
   features/     logic: api (client, errors, endpoints), auth, query, money, config, navigation,
@@ -72,6 +74,7 @@ a debug build on the simulator:
 export JAVA_HOME=$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home PATH=$JAVA_HOME/bin:$PATH
 maestro --device <id> test e2e/setup/disable-password-autofill.yaml   # once per simulator
 maestro --device <id> test e2e/sign-in-and-tabs.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/relaunch.yaml     -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/groups.yaml       -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/add-expense.yaml  -e EMAIL=u1@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/friends.yaml        -e EMAIL=u5@example.test -e PASSWORD='Password123!'

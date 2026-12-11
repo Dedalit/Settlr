@@ -51,6 +51,10 @@ export type FriendHistoryItem =
       createdAt: number | null;
       /** You paid (the friend owes you their share) or they paid (you owe your share). */
       paidByYou: boolean;
+      /** The whole expense, or null when the API doesn't send it. */
+      total: Cents | null;
+      /** See features/expenses/categories. */
+      category: string | null;
       /** The friend's share when you paid, your share when they paid. */
       share: Cents;
     }
@@ -69,6 +73,8 @@ export interface FriendDetail {
   name: string;
   username: string | null;
   avatar: string | null;
+  /** The accepted friendship, or null when the API doesn't send it (the friends list has it too). */
+  friendshipId: number | null;
   /** Positive: the friend owes you. */
   balance: Cents;
   /** You, so a new expense with this friend can include you. */
@@ -122,27 +128,36 @@ function expenseDescription(text: string, friendName: string): string {
   return text.trim() || 'Expense';
 }
 
-export function toHistoryItem(transaction: FriendTransaction, friendName: string): FriendHistoryItem {
+/** Who paid: the API's `payerId`, or what the other fields say when it doesn't send that. */
+function isPaidByYou(transaction: FriendTransaction, myId: number, friendName: string): boolean {
+  const payerId = transaction.payerId ?? null;
+  if (payerId !== null) return payerId === myId;
+  if (transaction.kind === 'expense') return transaction.direction === 'you-paid';
+  // "You settled up with Anna" or "Anna settled up with you".
+  return transaction.description === `You settled up with ${friendName}`;
+}
+
+export function toHistoryItem(transaction: FriendTransaction, friendName: string, myId: number): FriendHistoryItem {
   const base = {
     key: transaction.id,
     group: transaction.group || null,
     createdAt: parseApiDate(transaction.date),
+    paidByYou: isPaidByYou(transaction, myId, friendName),
   };
   if (transaction.kind === 'settlement') {
     return {
       ...base,
       kind: 'settlement',
-      // The API says who paid only in the sentence: "You settled up with Anna" or
-      // "Anna settled up with you".
-      paidByYou: transaction.description === `You settled up with ${friendName}`,
       amount: eurosToCents(transaction.amount),
     };
   }
+  const total = transaction.total ?? null;
   return {
     ...base,
     kind: 'expense',
     description: expenseDescription(transaction.description, friendName),
-    paidByYou: transaction.direction === 'you-paid',
+    total: total === null ? null : eurosToCents(total),
+    category: transaction.category || null,
     share: eurosToCents(transaction.amount),
   };
 }
@@ -150,7 +165,7 @@ export function toHistoryItem(transaction: FriendTransaction, friendName: string
 export function toFriendDetail(response: FriendDetailResponse): FriendDetail {
   const friend = response.friend;
   const name = friend.name || 'Settlr user';
-  const history = response.transactions.map((transaction) => toHistoryItem(transaction, friend.name));
+  const history = response.transactions.map((transaction) => toHistoryItem(transaction, friend.name, response.me.id));
   // Newest first (the API sorts too); undated entries last.
   history.sort((a, b) => (b.createdAt ?? -Infinity) - (a.createdAt ?? -Infinity));
   return {
@@ -158,6 +173,7 @@ export function toFriendDetail(response: FriendDetailResponse): FriendDetail {
     name,
     username: friend.username || null,
     avatar: friend.avatar || null,
+    friendshipId: friend.friendship_id ?? null,
     balance: eurosToCents(friend.balance ?? 0),
     me: { id: response.me.id, name: response.me.name || 'You' },
     history,
@@ -216,6 +232,16 @@ export function friendBalanceHeadline(cents: Cents, name: string, format: Format
   if (cents > 0) return { text: `${name} owes you ${format(cents)}`, tone: 'positive' };
   if (cents < 0) return { text: `You owe ${name} ${format(-cents)}`, tone: 'negative' };
   return { text: "You're settled up", tone: 'secondary' };
+}
+
+/** Who paid an expense and how much: "You paid €30.00", "Anna paid €30.00". */
+export function friendExpensePaid(
+  item: Extract<FriendHistoryItem, { kind: 'expense' }>,
+  friendName: string,
+  format: Format,
+): string {
+  const paid = item.paidByYou ? 'You paid' : `${friendName} paid`;
+  return item.total === null ? paid : `${paid} ${format(item.total)}`;
 }
 
 /** Your part in an expense with a friend: "You lent €5.00", "You borrowed €5.00". */

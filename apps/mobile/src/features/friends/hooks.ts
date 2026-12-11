@@ -8,10 +8,11 @@ import { answerFriendRequest, removeFriendship, searchUsers, sendFriendRequest, 
 import { toFriendDetail, toFriends, toSearchResults } from './model';
 
 /** Your friends with their balances, and the requests waiting for you (GET /api/friends). */
-export function useFriends() {
+export function useFriends({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: queryKeys.friends,
     queryFn: ({ signal }) => fetchFriends(signal),
+    enabled,
     select: toFriends,
   });
 }
