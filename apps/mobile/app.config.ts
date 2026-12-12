@@ -52,7 +52,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         dark: { backgroundColor: '#000000' },
       },
     ],
-    'expo-secure-store',
+    // No Face ID text: the session key is stored without asking for Face ID.
+    ['expo-secure-store', { faceIDPermission: false }],
     'expo-localization',
     'expo-image',
     'expo-status-bar',
