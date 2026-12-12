@@ -21,6 +21,8 @@ export const GET: APIRoute = async ({ locals }) => {
       .from("activity_log")
       .select(`id, created_at, actor_id, event_type, payload, actor:users ( full_name, username )`)
       .order("created_at", { ascending: false })
+      // entries of one payment have the same created_at
+      .order("id")
       .limit(5),
   ]);
   const log = logRows ?? [];
@@ -52,7 +54,7 @@ export const GET: APIRoute = async ({ locals }) => {
         kind = a.actor_id === me ? "paid" : "owed";
         break;
       case "settlement":
-        description = p.payee_id === me
+        description = p.payee_id === a.actor_id
           ? `settled up with ${p.payer_name ?? "someone"}`
           : `settled up with ${p.payee_name ?? "someone"}`;
         kind = p.payee_id === me ? "paid" : "settled";

@@ -2,7 +2,7 @@
 --
 -- DRAFT. Not applied anywhere. Apply after push.sql and before deploying the code that calls
 -- create_expense() (POST /api/expenses): until this is applied, adding an expense fails with a 500.
--- POST /api/settlements keeps working without it as long as no clientId is sent.
+-- POST /api/settlements needs it too, through settle_friend.sql.
 --
 -- What it does:
 --   * POST /api/expenses wrote the expense, its payer and its splits with three separate requests, so

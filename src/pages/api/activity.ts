@@ -23,6 +23,8 @@ export const GET: APIRoute = async ({ locals }) => {
         groups ( group_name )
       `)
       .order("created_at", { ascending: false })
+      // entries of one payment have the same created_at
+      .order("id")
       .limit(50),
     getUserGroupIds(supabase, me),
     getFriendIds(supabase, me),

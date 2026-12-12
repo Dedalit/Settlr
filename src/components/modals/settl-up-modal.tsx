@@ -118,6 +118,9 @@ export function SettlUpModal({ open, onClose, groupId, targets, onCompleted }: S
             {!showPicker && <p className="mt-2 text-sm font-semibold text-foreground">{active?.name}</p>}
             <p className="mt-1 text-xs text-muted-foreground">You'll settle</p>
             <p className="mt-1 text-3xl font-black text-foreground">€{active?.amount.toFixed(2)}</p>
+            {groupId == null && (
+              <p className="mt-2 text-xs text-muted-foreground">This also settles the groups you share.</p>
+            )}
           </div>
 
           <Button

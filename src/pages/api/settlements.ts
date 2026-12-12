@@ -2,21 +2,51 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getApiSession, isGroupMember, getFriendBalances, getUserName, logActivity } from "@/lib/database";
+import { getApiSession, isGroupMember, getUserName, logActivities } from "@/lib/database";
 import { invalidClientId, invalidJson, json, jsonError, parseClientId, unauthorized } from "@/lib/http";
 
-// The settlement this person already recorded with this clientId, if any. `created_by` is filled in
-// by the database (supabase/drafts/expenses_atomic.sql), never by the request.
-async function findByClientId(supabase: SupabaseClient, me: number, clientId: string): Promise<number | null> {
-  const { data } = await supabase
+interface SettlementRow {
+  id: number;
+  group_id: number | null;
+  payer_id: number;
+  payee_id: number;
+  amount: number;
+}
+
+// The settlements of the payment this person already recorded with this clientId, or none. Only the
+// first one carries the clientId; the others were written in the same transaction, so they have the
+// same author, people and created_at (see record_settlement() in supabase/drafts/settle_friend.sql).
+async function findByClientId(supabase: SupabaseClient, me: number, clientId: string): Promise<SettlementRow[]> {
+  const { data: first } = await supabase
     .from("settlements")
-    .select("id")
+    .select("created_at, payer_id, payee_id")
     .eq("created_by", me)
     .eq("client_id", clientId)
     .maybeSingle();
-  return data?.id ?? null;
+  if (!first) return [];
+  const people = [first.payer_id, first.payee_id];
+  const { data } = await supabase
+    .from("settlements")
+    .select("id, group_id, payer_id, payee_id, amount")
+    .eq("created_by", me)
+    .eq("created_at", first.created_at)
+    .in("payer_id", people)
+    .in("payee_id", people)
+    .order("id");
+  return data ?? [];
 }
 
+const recorded = (rows: SettlementRow[]) =>
+  json({
+    success: true,
+    settlementId: rows[0].id,
+    settlements: rows.map((r) => ({ id: r.id, groupId: r.group_id, amount: Number(r.amount), payerId: r.payer_id })),
+  });
+
+const alreadySettled = () => jsonError(400, "already_settled", "You're already settled up with this person.");
+
+// Records a payment between the caller and another person, in one group (`groupId`) or towards
+// everything between them. The second can write several settlements: one per group the debt is in.
 export const POST: APIRoute = async ({ request, locals }) => {
   const session = await getApiSession(locals);
   if (!session) return unauthorized();
@@ -34,8 +64,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const clientId = parseClientId(body?.clientId);
   if (clientId === null) return invalidClientId();
   if (clientId) {
-    const existingId = await findByClientId(supabase, me, clientId);
-    if (existingId !== null) return json({ success: true, settlementId: existingId });
+    const existing = await findByClientId(supabase, me, clientId);
+    if (existing.length > 0) return recorded(existing);
   }
 
   const otherId = Number(body?.payeeId);
@@ -45,60 +75,60 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!Number.isFinite(otherId) || otherId === me) {
     return jsonError(400, "validation_failed", "Invalid recipient");
   }
-  if (!Number.isFinite(amount) || amount <= 0) {
+  // Amounts are recorded in whole cents, so less than half a cent is nothing.
+  if (!Number.isFinite(amount) || Math.round(amount * 100) < 1) {
     return jsonError(400, "validation_failed", "A positive amount is required");
   }
   if (groupId !== null && (!Number.isFinite(groupId) || !(await isGroupMember(supabase, groupId, me)))) {
     return jsonError(403, "not_a_member", "You are not a member of this group");
   }
-
   // An id that isn't a whole number matches nobody, and Postgres would reject it with an error.
-  const balances = Number.isSafeInteger(otherId)
-    ? await getFriendBalances(supabase, { friendId: otherId, groupId: groupId ?? undefined })
-    : [];
-  const pairwise = balances[0]?.balance ?? 0;
-  if (Math.abs(pairwise) < 0.01) {
-    return jsonError(400, "already_settled", "You're already settled up with this person.");
-  }
+  if (!Number.isSafeInteger(otherId)) return alreadySettled();
 
-  const amountToSettle = Math.min(amount, Math.abs(pairwise));
-  // positive pairwise => the other person owes me, so they pay me
-  const payerId = pairwise > 0 ? otherId : me;
-  const payeeId = pairwise > 0 ? me : otherId;
-
-  const { data: settlement, error } = await supabase
-    .from("settlements")
-    .insert({
-      group_id: groupId,
-      payer_id: payerId,
-      payee_id: payeeId,
-      amount: amountToSettle,
-      note: typeof body?.note === "string" && body.note ? body.note : null,
-      // Only sent when there is one, so the web works whether or not the column exists yet.
-      ...(clientId ? { client_id: clientId } : {}),
-    })
-    .select("id")
-    .single();
-
-  if (error || !settlement) {
-    // Two retries at the same time: the other one recorded it first. Depending on timing this one
-    // fails on the unique index or on the balance check, so look for the row rather than the error.
-    if (clientId) {
-      const existingId = await findByClientId(supabase, me, clientId);
-      if (existingId !== null) return json({ success: true, settlementId: existingId });
-    }
-    return jsonError(500, "server_error", error?.message || "Could not create settlement");
-  }
-
-  const myName = await getUserName(supabase, me);
-  const otherName = await getUserName(supabase, otherId);
-  await logActivity(supabase, me, "settlement", groupId, {
-    amount: amountToSettle,
-    payer_id: payerId,
-    payee_id: payeeId,
-    payer_name: payerId === me ? myName : otherName,
-    payee_name: payeeId === me ? myName : otherName,
+  // Works out who pays whom, caps the amount at what's owed and writes the settlements, all in one
+  // transaction. No rows: nothing is owed.
+  const { data, error } = await supabase.rpc("record_settlement", {
+    p_other_id: otherId,
+    p_amount: amount,
+    p_group_id: groupId,
+    p_note: typeof body?.note === "string" && body.note ? body.note : null,
+    p_client_id: clientId ?? null,
   });
 
-  return json({ success: true, settlementId: settlement.id });
+  if (error) {
+    // The clientId was used at the same moment for a payment with someone else: that one counts.
+    if (clientId) {
+      const existing = await findByClientId(supabase, me, clientId);
+      if (existing.length > 0) return recorded(existing);
+    }
+    return jsonError(500, "server_error", error.message || "Could not create settlement");
+  }
+
+  const result = (data ?? []) as (Omit<SettlementRow, "id"> & { settlement_id: number; created: boolean })[];
+  if (result.length === 0) return alreadySettled();
+  const rows = result.map(({ settlement_id, ...row }) => ({ ...row, id: settlement_id }));
+
+  // `created` is false when a retry of this request, sent at the same time, recorded it first.
+  if (result[0].created) {
+    const [myName, otherName] = await Promise.all([getUserName(supabase, me), getUserName(supabase, otherId)]);
+    const nameOf = (id: number) => (id === me ? myName : otherName);
+    // One entry per settlement, so the members of each group see the one in their group.
+    await logActivities(
+      supabase,
+      me,
+      "settlement",
+      rows.map((r) => ({
+        groupId: r.group_id,
+        payload: {
+          amount: Number(r.amount),
+          payer_id: r.payer_id,
+          payee_id: r.payee_id,
+          payer_name: nameOf(r.payer_id),
+          payee_name: nameOf(r.payee_id),
+        },
+      }))
+    );
+  }
+
+  return recorded(rows);
 };

@@ -80,10 +80,21 @@ export function amountProblemMessage(problem: AmountProblem, balance: Cents, for
   }
 }
 
+/**
+ * What a payment without a group does in the groups you share (the API divides it): paying everything
+ * settles all of them, paying less goes to the largest debts first. Null when settling inside a group.
+ */
+export function sharedGroupsNote(groupId: number | null, partial: boolean): string | null {
+  if (groupId !== null) return null;
+  return partial
+    ? 'This goes towards the largest debts in the groups you share.'
+    : 'This also settles the groups you share.';
+}
+
 export interface SettlementInput {
   personId: number;
   amount: Cents;
-  /** Recorded in this group; null for the overall balance. */
+  /** Recorded in this group; null for the overall balance (the API divides it over your groups). */
   groupId: number | null;
   note: string;
   clientId: string;

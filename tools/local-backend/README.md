@@ -27,14 +27,14 @@ cd tools/local-backend
 pnpm bootstrap   # installs dependencies, downloads PostgREST, creates signing keys
 pnpm db:reset    # new database: schema, migrations, drafts, demo data
 pnpm start       # starts everything in the background
-pnpm test:api    # 48 end-to-end API checks
+pnpm test:api    # 61 end-to-end API checks
 pnpm stop
 ```
 
 | Command | What it does |
 |---|---|
 | `pnpm bootstrap` | `pnpm install` here; PostgREST for this machine from its GitHub release (checked against a pinned SHA-256; on macOS re-linked to the bundled libpq and signed ad hoc) into `bin/`; an ES256 key pair into `keys/`. Safe to run again. (Not `setup`: `pnpm setup` is a pnpm command.) |
-| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then the drafts (`push`, `expenses_atomic`, `receipt_quota`, `account_deletion`, then any others by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
+| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then the drafts (`push`, `expenses_atomic`, `receipt_quota`, `account_deletion`, `settle_friend`, then any others by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
 | `pnpm db:seed` | Loads the demo data again (keeps the schema). Needs Postgres running. |
 | `pnpm start` / `pnpm stop` | Start or stop all four processes. `start` checks the ports first. |
 | `pnpm status` | What's running, and where the data and logs are. |

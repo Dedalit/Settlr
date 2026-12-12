@@ -70,6 +70,8 @@ env:
 - assertVisible:
     id: settle-amount-hint
     text: The full amount\. You can enter less to record a partial payment\.
+- assertNotVisible:
+    id: settle-groups-note
 - takeScreenshot: settle-up-sheet
 
 # More than what's owed is refused; €1.00 is a partial payment.
@@ -141,6 +143,9 @@ env:
       id: settle-direction
       text: "(${MEMBER} pays you|You pay ${MEMBER})\\. .* in total\\."
     timeout: 10000
+- assertVisible:
+    id: settle-groups-note
+    text: This also settles the groups you share\.
 - takeScreenshot: settle-up-overall
 - tapOn:
     id: settle-submit

@@ -1,12 +1,12 @@
-// pnpm test:api: end-to-end checks of the API (auth, push, idempotency, receipts, cron, account
-// deletion) against the built Worker, run here in its own Miniflare on a free port, and the running
+// pnpm test:api: end-to-end checks of the API (auth, push, idempotency, settling up, receipts, cron,
+// account deletion) against the built Worker, run here in its own Miniflare on a free port, and the running
 // Postgres + PostgREST of this copy (`pnpm start`).
 //
 // It replaces all data with a fresh random seed first (SETTLR_TEST_SEED, default 7) and loads the demo
 // data again at the end, unless SETTLR_KEEP_TEST_DATA=1 (to look at what the tests left behind).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { PASSWORD, ports } from "./lib/config.js";
+import { PASSWORD, ports, urls } from "./lib/config.js";
 import { connect, pool } from "./lib/db.js";
 import { signToken as token, uid } from "./lib/jwt.js";
 import { postgres, postgrest } from "./lib/processes.js";
@@ -386,6 +386,480 @@ try {
     assert.equal(after.length, 3); // and the departure
     assert.deepEqual(await groupIds(1, [...after, note]), [null, null, null, null]);
     assert.deepEqual(await groupIds(friend, after), [left, left, left]);
+  });
+
+  // ---------- settling up without a group ----------
+  // New people without any history, so every balance is known. All are friends with each other.
+  // `n` is what the API helper signs in with, `id` the profile.
+  let nextPerson = 100;
+  const newPeople = async (...names) => {
+    const people = [];
+    for (const name of names) {
+      const n = nextPerson++;
+      await q(`insert into auth.users(id, email, email_confirmed_at, raw_user_meta_data) values ($1, $2, now(), $3)`, [uid(n), email(n), { full_name: name }]);
+      const [{ id }] = await q(`select id from users where auth_id = $1`, [uid(n)]);
+      for (const p of people) await q(`insert into friendships(user_id_1, user_id_2, status) values ($1, $2, 'accepted')`, [p.id, id]);
+      people.push({ n, id: Number(id), name });
+    }
+    return people;
+  };
+  const groupWith = async (name, ...people) => {
+    const [{ id }] = await q(`insert into groups(group_name, created_by) values ($1, $2) returning id`, [name, people[0].id]);
+    await q(`insert into group_members(user_id, group_id) select unnest($1::bigint[]), $2`, [people.map((p) => p.id), id]);
+    return Number(id);
+  };
+  // An expense that makes `debtor` owe `creditor` this much more in the group.
+  const addDebt = (groupId, debtor, creditor, amount) =>
+    q(
+      `with e as (insert into expenses(group_id, description, value_amout, created_by) values ($1, 'Debt', $4, $3) returning id),
+        p as (insert into paid_by(expense_id, user_id, group_id, tot_paid) select id, $3, $1, $4 from e)
+      insert into expense_split(expense_id, user_id, amount_owed) select id, $2, $4 from e`,
+      [groupId, debtor.id, creditor.id, amount],
+    );
+  // A payment recorded the old way: one settlement without a group.
+  const oldPayment = (payer, payee, amount) =>
+    q(`insert into settlements(group_id, payer_id, payee_id, amount) values (null, $1, $2, $3)`, [payer.id, payee.id, amount]);
+  const pay = (who, otherPerson, amount, extra = {}) =>
+    api("POST", "/api/settlements", { user: who.n, body: { payeeId: otherPerson.id, amount, ...extra } });
+  const paid = async (...args) => {
+    const r = await pay(...args);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return r.json;
+  };
+  const recorded = (json) => json.settlements.map((s) => [s.groupId, s.amount, s.payerId]);
+  const settlementCount = async (a, b) =>
+    (await q(`select count(*)::int n from settlements where payer_id in ($1, $2) and payee_id in ($1, $2)`, [a.id, b.id]))[0].n;
+  const cents = (amount) => Math.round(Number(amount) * 100);
+  const get = async (who, path) => {
+    const r = await api("GET", path, { user: who.n });
+    assert.equal(r.status, 200, `${path} ${JSON.stringify(r.json)}`);
+    return r.json;
+  };
+  // Everything that shows a balance, as one person sees it: with the other person, and their own.
+  const look = async (who, otherPerson, groupIds) => {
+    const friendPage = (await get(who, `/api/friends/${otherPerson.id}`)).friend.balance;
+    const friendsList = (await get(who, "/api/friends")).friends.find((f) => f.id === otherPerson.id).balance;
+    assert.equal(friendPage, friendsList);
+    const list = new Map((await get(who, "/api/groups")).groups.map((g) => [g.id, g.balance]));
+    const inGroups = [];
+    const own = [];
+    for (const id of groupIds) {
+      const g = await get(who, `/api/groups/${id}`);
+      inGroups.push(g.members.find((m) => m.id === otherPerson.id).balanceWithYou);
+      own.push(g.group.balance);
+      assert.equal(list.get(id), g.group.balance);
+    }
+    const { stats } = await get(who, "/api/dashboard");
+    const summary = await get(who, "/api/balances/summary");
+    const settls = await get(who, "/api/settls");
+    const totals = [stats.owedToYou, stats.youOwe, stats.totalBalance];
+    assert.deepEqual([summary.owedToYou, summary.youOwe, summary.net], totals);
+    assert.deepEqual([settls.owedToYou, settls.youOwe, settls.netBalance], totals);
+    const person = summary.people.find((p) => p.id === otherPerson.id);
+    assert.equal(person?.balance ?? 0, friendPage);
+    return { overall: friendPage, inGroups, own, totals };
+  };
+  const leave = (who, groupId) => api("DELETE", `/api/groups/${groupId}`, { user: who.n });
+
+  let ann, ben, cleo, flat, trip, gym;
+  await check("settle a friend: every group in its own direction, and what an old payment left", async () => {
+    [ann, ben, cleo] = await newPeople("Ann", "Ben", "Cleo");
+    flat = await groupWith("Flat", ann, ben, cleo);
+    trip = await groupWith("Trip", ann, ben);
+    gym = await groupWith("Gym", ben, ann);
+    await addDebt(flat, ben, ann, 50);
+    await addDebt(flat, cleo, ann, 5);
+    await addDebt(trip, ann, ben, 20);
+    await addDebt(gym, ben, ann, 5.05);
+    await oldPayment(ben, ann, 10);
+    const groups = [flat, trip, gym];
+    assert.deepEqual(await look(ann, ben, groups), { overall: 25.05, inGroups: [50, -20, 5.05], own: [55, -20, 5.05], totals: [50.05, 20, 30.05] });
+    assert.equal((await look(ben, ann, groups)).overall, -25.05);
+
+    // Far more than what's owed: capped.
+    const json = await paid(ann, ben, 999, { note: "Bank transfer" });
+    assert.deepEqual(recorded(json), [[flat, 50, ben.id], [gym, 5.05, ben.id], [trip, 20, ann.id], [null, 10, ann.id]]);
+    assert.equal(json.settlementId, json.settlements[0].id);
+    const rows = await q(`select id, group_id, payer_id, payee_id, amount, note, created_by from settlements where id = any($1) order by id`, [json.settlements.map((s) => s.id)]);
+    assert.deepEqual(rows.map((r) => Number(r.id)), json.settlements.map((s) => s.id));
+    assert.ok(rows.every((r) => r.note === "Bank transfer" && Number(r.created_by) === ann.id && r.payer_id !== r.payee_id));
+    assert.equal(rows.reduce((sum, r) => sum + (Number(r.payer_id) === ben.id ? 1 : -1) * cents(r.amount), 0), 2505);
+
+    assert.deepEqual(await look(ann, ben, groups), { overall: 0, inGroups: [0, 0, 0], own: [5, 0, 0], totals: [5, 0, 5] });
+    assert.deepEqual(await look(ben, ann, groups), { overall: 0, inGroups: [0, 0, 0], own: [0, 0, 0], totals: [0, 0, 0] });
+    assert.equal((await look(cleo, ann, [flat])).overall, -5);
+    for (const groupId of [...groups, null]) assert.equal((await pay(ben, ann, 5, { groupId })).json.code, "already_settled");
+  });
+  await check("settle a friend: history and activity show each group's part once", async () => {
+    const parts = [["Flat", 50, ben.id], ["Gym", 5.05, ben.id], ["Trip", 20, ann.id], ["", 10, ann.id]];
+    for (const [who, withPerson] of [[ann, ben], [ben, ann]]) {
+      const { transactions } = await get(who, `/api/friends/${withPerson.id}`);
+      const latest = transactions.filter((t) => t.kind === "settlement").slice(0, 4);
+      assert.deepEqual(latest.map((t) => [t.group, t.amount, t.payerId]), parts);
+      const settls = (await get(who, "/api/settls")).transactions.filter((t) => t.type === "settled").slice(0, 4);
+      assert.deepEqual(settls.map((t) => [t.group, t.amount]), parts.map(([group, amount]) => [group, amount]));
+    }
+    const feed = async (who) =>
+      (await get(who, "/api/activity")).activities.filter((a) => a.type === "settlement").map((a) => [a.groupId, a.amount, `${a.actor} ${a.action}`]);
+    const inFeed = (groupId, amount) => [groupId, amount, "Ann settled up with Ben"];
+    assert.deepEqual(await feed(ann), [inFeed(flat, 50), inFeed(gym, 5.05), inFeed(trip, 20), inFeed(null, 10)]);
+    assert.deepEqual(await feed(ben), [inFeed(flat, 50), inFeed(gym, 5.05), inFeed(trip, 20)]);
+    assert.deepEqual(await feed(cleo), [inFeed(flat, 50)]);
+    for (const who of [ann, ben, cleo]) {
+      for (const a of (await get(who, "/api/dashboard")).recentActivity) assert.equal(`${a.name} ${a.description}`, "Ann settled up with Ben");
+    }
+  });
+  await check("settle a friend: the groups can be left, and leaving changes no balance", async () => {
+    for (const who of [ann, ben]) {
+      for (const groupId of [trip, gym]) assert.equal((await leave(who, groupId)).status, 200);
+    }
+    assert.equal((await leave(ann, flat)).json.code, "outstanding_balance"); // Cleo still owes Ann
+    assert.equal((await leave(ben, flat)).status, 200);
+    assert.deepEqual(await look(ben, ann, []), { overall: 0, inGroups: [], own: [], totals: [0, 0, 0] });
+    const { overall, totals } = await look(ann, ben, []);
+    assert.deepEqual({ overall, totals }, { overall: 0, totals: [5, 0, 5] });
+  });
+  await check("settle a friend as the one who pays, with an old payment that was never owed", async () => {
+    const [a, b] = await newPeople("Dan", "Eve");
+    const one = await groupWith("One", a, b);
+    const two = await groupWith("Two", a, b);
+    await addDebt(one, a, b, 3);
+    await addDebt(two, b, a, 4);
+    await oldPayment(a, b, 7); // so Eve owes Dan 7 more
+    assert.deepEqual(recorded(await paid(b, a, 8)), [[two, 4, b.id], [one, 3, a.id], [null, 7, b.id]]);
+    for (const [who, withPerson] of [[a, b], [b, a]]) {
+      assert.deepEqual(await look(who, withPerson, [one, two]), { overall: 0, inGroups: [0, 0], own: [0, 0], totals: [0, 0, 0] });
+    }
+  });
+  await check("an old payment without a group doesn't hide what others owe in the totals", async () => {
+    const [a, b, c] = await newPeople("Fay", "Gus", "Hal");
+    const shared = await groupWith("Shared", a, b, c);
+    await addDebt(shared, b, a, 30);
+    await addDebt(shared, c, a, 100);
+    await oldPayment(b, a, 30);
+    await addDebt(shared, b, a, 10);
+    assert.deepEqual((await look(a, b, [shared])).totals, [110, 0, 110]);
+    assert.deepEqual(recorded(await paid(a, b, 10)), [[shared, 40, b.id], [null, 30, a.id]]);
+    assert.deepEqual((await look(a, b, [shared])).totals, [100, 0, 100]);
+    // Paid twice (the old way): Fay now owes Gus, and Hal still owes the whole 100.
+    await oldPayment(b, a, 30);
+    assert.deepEqual((await look(a, b, [shared])).totals, [100, 30, 70]);
+    assert.deepEqual((await look(b, a, [shared])).totals, [30, 0, 30]);
+  });
+  await check("part payment: largest debt first, to the cent, nothing in the other direction", async () => {
+    const [a, b] = await newPeople("Ida", "Jon");
+    const ids = [];
+    for (const [name, amount] of [["P1", 10], ["P2", 10], ["P3", 12.34]]) {
+      ids.push(await groupWith(name, a, b));
+      await addDebt(ids.at(-1), b, a, amount);
+    }
+    const [p1, p2, p3] = ids;
+    const p4 = await groupWith("P4", a, b);
+    await addDebt(p4, a, b, 5);
+    await oldPayment(a, b, 10);
+    const groups = [p1, p2, p3, p4];
+    assert.equal((await look(a, b, groups)).overall, 37.34);
+
+    assert.deepEqual(recorded(await paid(a, b, 12.35)), [[p3, 12.34, b.id], [p1, 0.01, b.id]]);
+    // Open now: P2 10, the old payment 10, P1 9.99. The old payment comes after a group of the same size.
+    assert.deepEqual(recorded(await paid(b, a, 22.649)), [[p2, 10, b.id], [p1, 2.65, b.id], [null, 10, b.id]]);
+    const after = await look(a, b, groups);
+    assert.deepEqual([after.overall, after.inGroups], [2.34, [7.34, 0, 0, -5]]);
+    assert.deepEqual((await look(b, a, groups)).overall, -2.34);
+
+    assert.equal((await pay(a, b, 0.004)).json.code, "validation_failed");
+    assert.deepEqual(recorded(await paid(a, b, 0.01)), [[p1, 0.01, b.id]]);
+    assert.deepEqual(recorded(await paid(a, b, 2.33)), [[p1, 7.33, b.id], [p4, 5, a.id]]);
+    for (const [who, withPerson] of [[a, b], [b, a]]) {
+      assert.deepEqual(await look(who, withPerson, groups), { overall: 0, inGroups: [0, 0, 0, 0], own: [0, 0, 0, 0], totals: [0, 0, 0] });
+    }
+  });
+  await check("settling one group leaves the others alone; leaving it changes no balance", async () => {
+    const [a, b] = await newPeople("Kim", "Lou");
+    const done = await groupWith("Done", a, b);
+    const open = await groupWith("Open", a, b);
+    await addDebt(done, b, a, 30);
+    await addDebt(open, b, a, 12);
+    const part = await paid(a, b, 10, { groupId: done });
+    assert.deepEqual(recorded(part), [[done, 10, b.id]]);
+    assert.deepEqual(recorded(await paid(a, b, 999, { groupId: done })), [[done, 20, b.id]]);
+    const before = await look(a, b, [open]);
+    assert.deepEqual(before, { overall: 12, inGroups: [12], own: [12], totals: [12, 0, 12] });
+    assert.equal((await leave(a, done)).status, 200);
+    assert.deepEqual(await look(a, b, [open]), before);
+    assert.deepEqual(await look(b, a, [done, open]).catch((e) => e.message.includes("balanceWithYou")), true); // Kim isn't in Done anymore
+    assert.equal((await get(b, `/api/friends/${a.id}`)).friend.balance, -12);
+    assert.equal((await leave(b, done)).status, 200);
+    assert.deepEqual((await look(b, a, [open])).totals, [0, 12, -12]);
+    // The history still has both payments.
+    const { transactions } = await get(a, `/api/friends/${b.id}`);
+    assert.ok(transactions.some((t) => t.id === `s-${part.settlementId}`));
+    assert.equal((await pay(a, b, 5, { groupId: done })).json.code, "not_a_member");
+  });
+  await check("groups that cancel each other out: settled overall, still settled one by one", async () => {
+    const [a, b] = await newPeople("Max", "Nia");
+    const plus = await groupWith("Plus", a, b);
+    const minus = await groupWith("Minus", a, b);
+    await addDebt(plus, b, a, 20);
+    await addDebt(minus, a, b, 20);
+    const r = await pay(a, b, 20);
+    assert.deepEqual([r.status, r.json.code], [400, "already_settled"]);
+    assert.equal(await settlementCount(a, b), 0);
+    assert.deepEqual(recorded(await paid(a, b, 20, { groupId: plus })), [[plus, 20, b.id]]);
+    assert.deepEqual(recorded(await paid(a, b, 20)), [[minus, 20, a.id]]);
+    assert.deepEqual(await look(a, b, [plus, minus]), { overall: 0, inGroups: [0, 0], own: [0, 0], totals: [0, 0, 0] });
+  });
+  await check("settle a friend: a replay returns the same settlements and writes nothing", async () => {
+    const [a, b] = await newPeople("Oda", "Pim");
+    const groups = [await groupWith("R1", a, b), await groupWith("R2", a, b)];
+    for (const g of groups) await addDebt(g, b, a, 15);
+    const cid = crypto.randomUUID();
+    const logged = async () => (await q(`select count(*)::int n from activity_log where actor_id = $1 and event_type = 'settlement'`, [a.id]))[0].n;
+    const json = await paid(a, b, 30, { clientId: cid });
+    assert.equal(json.settlements.length, 2);
+    assert.equal(await logged(), 2);
+    await addDebt(groups[0], b, a, 4); // something to pay again, if the replay were to write
+    assert.deepEqual(await paid(a, b, 30, { clientId: cid }), json);
+    assert.equal(await settlementCount(a, b), 2);
+    assert.equal(await logged(), 2);
+    const rows = await q(`select client_id from settlements where id = any($1) order by id`, [json.settlements.map((s) => s.id)]);
+    assert.deepEqual(rows.map((r) => r.client_id), [cid, null]);
+  });
+  await check("simultaneous payments don't overpay", async () => {
+    const cid = () => ({ clientId: crypto.randomUUID() });
+    for (let round = 0; round < 5; round++) {
+      const same = cid();
+      const races = [
+        (a, b) => [pay(a, b, 35), pay(b, a, 35)], // both people
+        (a, b) => [pay(a, b, 35, cid()), pay(a, b, 35, cid()), pay(a, b, 35)], // one person, several times
+        (a, b, g) => [pay(a, b, 35), pay(b, a, 25, { groupId: g })], // everything and one group
+        (a, b) => [pay(a, b, 35, same), pay(a, b, 35, same)], // one request and its retry
+      ];
+      for (const [i, race] of races.entries()) {
+        const [a, b] = await newPeople("Quin", "Rae");
+        const groups = [await groupWith("S1", a, b), await groupWith("S2", a, b)];
+        await addDebt(groups[0], b, a, 25);
+        await addDebt(groups[1], b, a, 10);
+        const answers = await Promise.all(race(a, b, groups[0]));
+        for (const r of answers) assert.ok(r.status === 200 || r.json.code === "already_settled", JSON.stringify(r.json));
+        const view = await look(a, b, groups);
+        assert.deepEqual([view.overall, view.inGroups], [0, [0, 0]], `race ${i}`);
+        assert.equal(await settlementCount(a, b), 2, `race ${i}`);
+        if (i === 3) assert.deepEqual(answers[0].json, answers[1].json);
+      }
+    }
+  });
+
+  // Straight to the database API, as anyone with an account could.
+  const rpc = async (who, args) => {
+    const r = await fetch(`${urls.rest}/rpc/record_settlement`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(who ? { authorization: `Bearer ${token(uid(who.n))}` } : {}) },
+      body: JSON.stringify(args),
+    });
+    return { status: r.status, json: await r.json() };
+  };
+  await check("outsiders and signed-out callers can't record anything", async () => {
+    const [a, b, outsider] = await newPeople("Sue", "Tom", "Uma");
+    const g = await groupWith("Private", a, b);
+    await addDebt(g, b, a, 40);
+    const total = async () => (await q(`select count(*)::int n from settlements`))[0].n;
+    const n0 = await total();
+    for (const person of [a, b]) {
+      assert.deepEqual(await rpc(outsider, { p_other_id: person.id, p_amount: 5 }), { status: 200, json: [] });
+      assert.equal((await rpc(outsider, { p_other_id: person.id, p_amount: 5, p_group_id: g })).json.code, "42501");
+      assert.equal((await pay(outsider, person, 5)).json.code, "already_settled");
+      assert.equal((await pay(outsider, person, 5, { groupId: g })).json.code, "not_a_member");
+    }
+    const signedOut = await rpc(null, { p_other_id: a.id, p_amount: 5 });
+    assert.equal(signedOut.status, 401);
+    assert.equal(signedOut.json.code, "42501");
+    assert.equal((await rpc(a, { p_other_id: a.id, p_amount: 5 })).json.code, "22023");
+    assert.equal((await rpc(a, { p_other_id: b.id, p_amount: -5 })).json.code, "22023");
+    assert.equal(await total(), n0);
+  });
+
+  // ---------- settling up: random histories ----------
+  // Straight in SQL, each history in a transaction that is rolled back, against a second implementation
+  // of the rules in JavaScript, in cents.
+  await check("one payment waits for another one between the same two people", async () => {
+    const [a, b] = await newPeople("Vic", "Wyn");
+    await addDebt(await groupWith("Wait", a, b), b, a, 20);
+    const [one, two] = [await connect(), await connect()];
+    try {
+      const start = async (client, who) => {
+        await client.query("begin");
+        await client.query("set local role authenticated");
+        await client.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(who.n), role: "authenticated" })]);
+      };
+      await start(one, a);
+      await start(two, b);
+      assert.equal((await one.query(`select * from record_settlement($1, 20)`, [b.id])).rows.length, 1);
+      let finished = false;
+      const second = two.query(`select * from record_settlement($1, 20)`, [a.id]).finally(() => (finished = true));
+      await sleep(300);
+      assert.equal(finished, false, "the second payment didn't wait");
+      await one.query("commit");
+      assert.deepEqual((await second).rows, []);
+      await two.query("commit");
+    } finally {
+      await one.end();
+      await two.end();
+    }
+    assert.equal(await settlementCount(a, b), 1);
+  });
+
+  const HISTORIES = 400;
+  await check(`${HISTORIES} random histories: overall = groups + remainder, for part and full payments`, async () => {
+    let state32 = seed;
+    const random = () => {
+      state32 = (state32 + 0x6d2b79f5) | 0;
+      let t = Math.imul(state32 ^ (state32 >>> 15), 1 | state32);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const int = (min, max) => min + Math.floor(random() * (max - min + 1));
+    const one = (list) => list[int(0, list.length - 1)];
+    const people = await newPeople("Xan", "Yve", "Zed");
+    const asUser = async (who, sql, params) => {
+      await db.query("set local role authenticated");
+      await db.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(who.n), role: "authenticated" })]);
+      const rows = await q(sql, params);
+      await db.query("reset role");
+      return rows;
+    };
+    const seen = { part: 0, full: 0, offset: 0, remainder: 0, left: 0, settled: 0 };
+
+    for (let i = 0; i < HISTORIES; i++) {
+      const where = `history ${i}`;
+      await db.query("begin");
+      try {
+        // Only this history (the rollback brings everything back): the policies run on every row.
+        await db.query("truncate expenses, expense_split, paid_by, settlements, group_members, groups cascade");
+        const groups = [];
+        const ledger = []; // { group, from, to, amount }: `from` owes `to` (a payment is a debt back)
+        for (let g = int(1, 5); g > 0; g--) groups.push({ id: await groupWith(`H${g}`, ...people), members: new Set(people) });
+        for (const g of groups) {
+          for (let e = int(0, 4); e > 0; e--) {
+            const [from, to] = [one(people), one(people)];
+            if (from === to) continue;
+            const amount = random() < 0.2 ? 1000 : int(1, 9000);
+            await addDebt(g.id, from, to, amount / 100);
+            ledger.push({ group: g, from, to, amount });
+          }
+        }
+        for (let p = int(0, 4); p > 0; p--) {
+          const [payer, payee] = [one(people), one(people)];
+          if (payer === payee) continue;
+          const g = random() < 0.5 ? null : one(groups);
+          const amount = int(1, 6000);
+          await q(`insert into settlements(group_id, payer_id, payee_id, amount) values ($1, $2, $3, $4)`, [g?.id ?? null, payer.id, payee.id, amount / 100]);
+          ledger.push({ group: g, from: payee, to: payer, amount });
+        }
+        for (const g of groups) {
+          for (const p of people) {
+            if (random() < 0.9) continue;
+            await q(`delete from group_members where group_id = $1 and user_id = $2`, [g.id, p.id]);
+            g.members.delete(p);
+            seen.left++;
+          }
+        }
+
+        const expected = (who, withPerson) => {
+          const parts = new Map(groups.filter((g) => g.members.has(who)).map((g) => [g.id, 0]));
+          parts.set(null, 0);
+          for (const l of ledger) {
+            const key = l.group?.id ?? null;
+            if (!parts.has(key)) continue;
+            if (l.from === withPerson && l.to === who) parts.set(key, parts.get(key) + l.amount);
+            if (l.from === who && l.to === withPerson) parts.set(key, parts.get(key) - l.amount);
+          }
+          return parts;
+        };
+        const sum = (parts) => [...parts.values()].reduce((total, n) => total + n, 0);
+        // What the database says for everyone, checked against the ledger.
+        const verify = async (when) => {
+          for (const who of people) {
+            let net = 0;
+            // In every group, and overall (no group).
+            const rows = await asUser(
+              who,
+              `select g as group_id, f.user_id, f.balance from unnest($1::bigint[]) g cross join lateral get_friend_balances(null, g) f`,
+              [[null, ...groups.filter((g) => g.members.has(who)).map((g) => g.id)]],
+            );
+            const found = new Map(rows.map((r) => [`${r.user_id} in ${r.group_id ?? "total"}`, cents(r.balance)]));
+            for (const withPerson of people) {
+              if (withPerson === who) continue;
+              const parts = expected(who, withPerson);
+              for (const [group, balance] of parts) {
+                const key = `${withPerson.id} in ${group ?? "total"}`;
+                assert.equal(found.get(key) ?? 0, group === null ? sum(parts) : balance, `${where} ${when}: ${who.name} with ${key}`);
+              }
+              net += sum(parts);
+            }
+            const [t] = await asUser(who, `select * from get_balance_totals()`);
+            const owedToYou = cents(t.claims) - cents(t.received);
+            const youOwe = cents(t.debts) - cents(t.sent);
+            assert.equal(owedToYou - youOwe, net, `${where} ${when}: net of ${who.name}`);
+            assert.ok(owedToYou >= 0 && youOwe >= 0, `${where} ${when}: totals of ${who.name} ${owedToYou} ${youOwe}`);
+          }
+        };
+        const settle = async (who, withPerson, amount) => {
+          const parts = expected(who, withPerson);
+          const overall = sum(parts);
+          const sign = Math.sign(overall);
+          const total = Math.min(amount, Math.abs(overall));
+          const full = total === Math.abs(overall);
+          let left = total;
+          const order = [...parts].sort(([g1, b1], [g2, b2]) => sign * (b2 - b1) || (g1 ?? Infinity) - (g2 ?? Infinity));
+          const want = [];
+          for (const [group, balance] of overall === 0 ? [] : order) {
+            const take = full ? Math.abs(balance) : Math.min(Math.max(0, sign * balance), left);
+            left -= take;
+            if (take > 0) want.push({ group, amount: take, payer: balance > 0 ? withPerson : who });
+          }
+          want.sort((x, y) => (x.group === null) - (y.group === null)); // the remainder is written last
+          const rows = await asUser(who, `select * from record_settlement($1, $2)`, [withPerson.id, amount / 100]);
+          assert.deepEqual(
+            rows.map((r) => [r.group_id === null ? null : Number(r.group_id), cents(r.amount), Number(r.payer_id), r.created]),
+            want.map((w) => [w.group, w.amount, w.payer.id, true]),
+            `${where}: settlements`,
+          );
+          const signed = want.reduce((s, w) => s + (w.payer === withPerson ? w.amount : -w.amount), 0);
+          assert.equal(signed, sign * total, `${where}: adds up to the payment`);
+          for (const w of want) {
+            ledger.push({ group: groups.find((g) => g.id === w.group) ?? null, from: w.payer === who ? withPerson : who, to: w.payer, amount: w.amount });
+          }
+          const now = expected(who, withPerson);
+          assert.equal(Math.abs(sum(now)), Math.abs(overall) - total, `${where}: what stays open`);
+          for (const [group, balance] of now) {
+            assert.ok(full && overall !== 0 ? balance === 0 : balance === parts.get(group) || balance * parts.get(group) >= 0, `${where}: sign in ${group}`);
+          }
+          seen.offset += Number(full && want.some((w) => (w.payer === withPerson) !== overall > 0));
+          seen.remainder += Number(want.some((w) => w.group === null));
+          return overall;
+        };
+
+        const who = one(people);
+        const withPerson = one(people.filter((p) => p !== who));
+        await verify("before");
+        const open = Math.abs(sum(expected(who, withPerson)));
+        if (open > 1) {
+          await settle(who, withPerson, int(1, open - 1));
+          await verify("after a part payment");
+          seen.part++;
+        }
+        if ((await settle(who, withPerson, Math.max(1, open) + int(0, 1) * 1000)) === 0) seen.settled++;
+        else {
+          await verify("after paying everything");
+          seen.full++;
+        }
+      } finally {
+        await db.query("rollback");
+      }
+    }
+    console.log(`Random histories: ${JSON.stringify(seen)}`);
+    assert.ok(Object.values(seen).every((n) => n > 0), JSON.stringify(seen));
   });
 
   // ---------- summary, dashboard ----------

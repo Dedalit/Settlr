@@ -15,7 +15,9 @@ export const GET: APIRoute = async ({ locals }) => {
       .from("settlements")
       .select("id, created_at, group_id, payer_id, payee_id, amount")
       .or(`payer_id.eq.${me},payee_id.eq.${me}`)
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      // settlements of one payment have the same created_at
+      .order("id"),
     getBalanceTotals(supabase),
   ]);
   const settlements = settlementRows ?? [];

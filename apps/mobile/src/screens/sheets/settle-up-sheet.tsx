@@ -34,6 +34,7 @@ import {
   maxSettlement,
   openBalanceSentence,
   settlementAmountProblem,
+  sharedGroupsNote,
 } from '@/features/settlements/model';
 import { spacing, useTheme } from '@/theme';
 
@@ -259,6 +260,7 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
   const amountError =
     problem && (showErrors || problem === 'too_much') ? amountProblemMessage(problem, person.balance, format) : null;
   const partial = problem === null && amount !== null && amount < max;
+  const groupsNote = problem === null ? sharedGroupsNote(groupId, partial) : null;
 
   function save() {
     if (create.isPending || !online) return;
@@ -299,6 +301,11 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
                 : `Enter up to ${format(max)}.`}
           </Text>
         )}
+        {groupsNote ? (
+          <Text variant="footnote" tone="secondary" accessibilityLiveRegion="polite" testID="settle-groups-note">
+            {groupsNote}
+          </Text>
+        ) : null}
       </View>
 
       <TextField
@@ -306,6 +313,7 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
         value={note}
         onChangeText={setNote}
         placeholder="e.g. Bank transfer"
+        hint={groupId === null ? 'People in the groups you share can see it.' : 'People in the group can see it.'}
         maxLength={SETTLEMENT_NOTE_MAX_LENGTH}
         autoCapitalize="sentences"
         returnKeyType="done"

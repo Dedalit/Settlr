@@ -478,15 +478,38 @@ export interface CreateSettlementRequest {
   payeeId: number;
   /** Capped at the outstanding balance. */
   amount: number;
+  /**
+   * Settle inside this group only. Without it, the payment goes towards everything between the two
+   * people: paying the whole balance settles every group they share, paying less goes to the largest
+   * debts first.
+   */
   groupId?: number | null;
   note?: string;
   /** Optional UUID made once per user action and resent on retries (see CreateExpenseRequest). */
   clientId?: string;
 }
 
+/** One settlement of a recorded payment. */
+export interface RecordedSettlement {
+  id: number;
+  /** Null for what's left of older payments that were recorded without a group. */
+  groupId: number | null;
+  /** Above 0. */
+  amount: number;
+  /** Who pays in this group: your id or the other person's. */
+  payerId: number;
+}
+
 export interface CreateSettlementResponse {
   success: true;
+  /** The first of `settlements`. */
   settlementId: number;
+  /**
+   * What was recorded: one settlement, or one per group when settling without a `groupId`. In groups
+   * where the debt goes the other way the other person pays, so add them up by `payerId` to get the
+   * amount paid. Always sent; optional only because an API deployed before it was added leaves it out.
+   */
+  settlements?: RecordedSettlement[];
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -165,7 +165,8 @@ async function callFunction<T>(
   return data;
 }
 
-// The caller's balance with each person; positive means they owe the caller.
+// The caller's balance with each person; positive means they owe the caller. Without a groupId it's
+// the sum over the groups the caller is in now, plus settlements recorded without a group.
 // People without shared activity have no row.
 export function getFriendBalances(
   supabase: SupabaseClient,
@@ -244,10 +245,22 @@ export async function logActivity(
   groupId: number | null,
   payload: Record<string, unknown> = {}
 ) {
-  await supabase.from("activity_log").insert({
-    actor_id: actorId,
-    event_type: eventType,
-    group_id: groupId,
-    payload,
-  });
+  await logActivities(supabase, actorId, eventType, [{ groupId, payload }]);
+}
+
+// several events of the same type by the same actor, in one request
+export async function logActivities(
+  supabase: SupabaseClient,
+  actorId: number,
+  eventType: string,
+  entries: { groupId: number | null; payload: Record<string, unknown> }[]
+) {
+  await supabase.from("activity_log").insert(
+    entries.map(({ groupId, payload }) => ({
+      actor_id: actorId,
+      event_type: eventType,
+      group_id: groupId,
+      payload,
+    }))
+  );
 }

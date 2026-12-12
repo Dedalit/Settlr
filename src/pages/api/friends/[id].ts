@@ -40,7 +40,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
       .from("settlements")
       .select("id, created_at, group_id, payer_id, payee_id, amount")
       .or(`and(payer_id.eq.${me},payee_id.eq.${friendId}),and(payer_id.eq.${friendId},payee_id.eq.${me})`)
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      // settlements of one payment have the same created_at
+      .order("id"),
     getFriendBalances(supabase, { friendId }),
     getUserName(supabase, me),
   ]);

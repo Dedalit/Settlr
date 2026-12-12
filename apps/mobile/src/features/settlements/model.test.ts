@@ -14,6 +14,7 @@ import {
   maxSettlement,
   openBalanceSentence,
   settlementAmountProblem,
+  sharedGroupsNote,
 } from './model';
 
 const format = (cents: number) => formatMoney(cents, { locale: 'en-US' });
@@ -54,6 +55,18 @@ describe('amount', () => {
     expect(amountProblemMessage('too_much', -4321, format)).toBe("That's more than what's owed. Enter up to €43.21.");
     expect(amountProblemMessage('zero', 1, format)).toBe('Enter an amount above zero.');
     expect(amountProblemMessage('missing', 1, format)).toBe('Enter the amount.');
+  });
+});
+
+describe('sharedGroupsNote', () => {
+  it('says what a payment without a group does in the groups you share', () => {
+    expect(sharedGroupsNote(null, false)).toBe('This also settles the groups you share.');
+    expect(sharedGroupsNote(null, true)).toBe('This goes towards the largest debts in the groups you share.');
+  });
+
+  it('says nothing when settling inside one group', () => {
+    expect(sharedGroupsNote(10, false)).toBeNull();
+    expect(sharedGroupsNote(10, true)).toBeNull();
   });
 });
 
