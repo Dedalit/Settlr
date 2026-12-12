@@ -2,6 +2,7 @@ import type { CreateExpenseRequest } from '@settlr/api-types';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { createExpense } from '@/features/api/endpoints';
+import { suggestNotifications } from '@/features/notifications/ask';
 import { invalidateBalances } from '@/features/query/invalidate';
 
 /**
@@ -15,6 +16,7 @@ export function useCreateExpense() {
     // Not awaited: the sheet closes right away and the screens behind it refetch.
     onSuccess: () => {
       void invalidateBalances(client);
+      suggestNotifications();
     },
   });
 }

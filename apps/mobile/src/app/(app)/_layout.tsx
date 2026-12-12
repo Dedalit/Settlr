@@ -1,6 +1,8 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
 import { useUnreadCount } from '@/features/activity/hooks';
+import { useOpenLinks } from '@/features/navigation/use-open-links';
+import { useDeviceNotifications } from '@/features/notifications/use-device-notifications';
 import { useTheme } from '@/theme';
 
 // The four tabs. On iPad the tab bar can become a sidebar (sidebarAdaptable).
@@ -9,6 +11,8 @@ export default function AppTabsLayout() {
   const { colors } = useTheme();
   // Unread notifications; cleared when the Activity tab is viewed.
   const unread = useUnreadCount();
+  useDeviceNotifications();
+  useOpenLinks();
   return (
     <NativeTabs tintColor={colors.tint} sidebarAdaptable>
       <NativeTabs.Trigger name="(home)">

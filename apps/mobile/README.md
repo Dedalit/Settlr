@@ -39,8 +39,10 @@ src/
   screens/      screen components (written once for iOS and Android)
   features/     logic: api (client, errors, endpoints), auth, query, money, config, navigation,
                 groups (models in cents, wording, query hooks), expenses (split maths, hooks),
-                account (your user id), dates
+                account (your user id), receipts (scanning), notifications,
+                dates
   components/   UI kit; *.ios.tsx / *.android.tsx only where the native control differs
+  widgets/      the iOS home screen widget (its logic is in features/widget)
   theme/        colours (iOS system colours, Material 3 on Android), type scale, navigation styling
 e2e/            Maestro flows (+ subflows/, scripts/)
 ```
@@ -57,6 +59,74 @@ e2e/            Maestro flows (+ subflows/, scripts/)
   whole cents and always adding up exactly (leftover cents go to the payer first for equal splits,
   by largest remainder for percentages). Each add-expense form makes one `clientId` (UUID) and
   resends it when saving is retried, so a request that got through isn't saved twice.
+
+## Receipt scanning
+
+"Scan receipt" in the "+" menu or in the Add expense form (`features/receipts`, `screens/receipts`). It all
+happens inside the add-expense sheet: iOS can't open the scanner while another sheet is still moving.
+
+1. Consent, before the first scan: photos go to Settlr and to Anthropic. Kept per account on this device
+   (`consent.ts`), withdrawn in the Account sheet, cleared when the account is deleted, not at sign-out.
+   Raise the version in its storage key when the text changes in substance. `session.ts` checks it again
+   right before every upload.
+2. `capture.ts`: the system document scanner (first page only), or the photo picker when there is no scanner
+   (simulator) or the person prefers it. `expo-document-scanner` throws at import without its native code, so
+   it's loaded on use. Only start a capture from a tap.
+3. `image.ts`: at most 1568 px, JPEG, under 5 MB, read into memory. The scanner's, picker's and resized files
+   are deleted before the upload starts; a retry sends the copy in memory.
+4. `prefill.ts`: the answer as a prefill. An amount that isn't in euros is never filled in, and what the
+   person typed is only replaced after asking. Nothing is saved until they do it.
+
+`session.ts` holds the steps without React, so every path (cancel, failure, late answers) is unit-tested.
+Multipart: pass a `FormData` as the body to the API client. Expo's fetch takes parts with a `bytes()` method,
+not React Native's `{ uri, name, type }`.
+
+## Home screen widget (iOS)
+
+`BalanceWidget`, small and medium. `features/widget/model.ts` words and formats everything it shows;
+`features/widget/sync.ts` decides when it changes; `widgets/balance-widget.tsx` only draws.
+
+- It refreshes when the app starts, opens or closes (if the numbers are over 30 seconds old), after
+  signing in and after `invalidateBalances`. Nothing updates it while the app is closed: it counts the
+  time since the last update by itself and asks to open Settlr once that is a day.
+- Signing out, deleting the account, an expired session or another person signing in clears it right
+  away, with everything planned for later. An answer that arrives after that is ignored.
+- The function marked `'widget'` is turned into text and runs outside the app: it can't use anything
+  declared outside it. `balance-widget.test.ts` runs it the same way.
+- Amounts and names are `privacySensitive`, so iOS can hide them on a locked device. Keep that the last
+  modifier, with no combined accessibility label around it: that label would still be read out.
+- Android, and an app built without the widget extension, never load the widget or its data.
+
+The layout reaches the widget the next time the app writes to it, so changing it needs no new build.
+Changing its name, sizes or gallery texts (`app.config.ts`) does. "Cannot be cast to type String" from
+`createWidget` means Metro has an old compiled copy: save the file again or restart Metro.
+
+## Notifications and links
+
+`features/notifications`, started from the root layout. `native.ts` is the only file that loads
+expo-notifications, and nothing in it can stop the app from starting.
+
+- **Asking**: call `suggestNotifications()` after something people want to hear about next time. Once no sheet
+  or keyboard is open and the screen has been still for a moment (`ask.ts`), our own sheet explains what
+  notifications are for; only its button opens the system's question. At most twice, 30 days apart
+  (`ask-policy.ts`).
+- **This device's token** (`device-registration.ts`): sent while someone is signed in and allows notifications,
+  at most once a day unless it changes. Signing out removes it first, waiting 3 seconds at most; if the API
+  can't be reached, the device stops receiving pushes instead. Needs `extra.eas.projectId` in `app.config.ts`;
+  without it, and on simulators, there is no token and the app stays quiet. Tokens are never logged.
+- **Taps and `settlr://` links** go through one allow-list (`features/navigation/links.ts`): `/friends`,
+  `/groups`, either with an id, `/activity` and `/`. Anything else opens Activity (notifications) or Home
+  (links). `+native-intent.ts` keeps links away from the router, which would open `/friends/5` in the wrong
+  tab; `useOpenLinks` opens it in the Friends tab, on top of the list. Signed out, the link waits in memory.
+- **Icon badge**: the unread count, set while the app runs. Pushes don't carry a number, so it doesn't change
+  while the app is closed.
+
+A test notification on a simulator (on iOS the API's `data` arrives under `body`, so write it that way):
+
+```bash
+echo '{"aps":{"alert":{"body":"Test"},"sound":"default"},"body":{"url":"/friends/5","type":"friend_request"}}' > push.json
+xcrun simctl push <id> com.dedalit.settlr push.json
+```
 
 ## Layout on wide windows
 
@@ -81,6 +151,9 @@ maestro --device <id> test e2e/friends.yaml        -e EMAIL=u5@example.test -e P
 maestro --device <id> test e2e/friend-expense.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/settle-up.yaml      -e EMAIL=u10@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/invite.yaml         -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/scan-receipt.yaml      -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/scan-receipt-form.yaml -e EMAIL=u10@example.test -e PASSWORD='Password123!'
+maestro --device <id> test e2e/notifications.yaml  -e EMAIL=u5@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/account.yaml        # signs up its own account
 ```
 
@@ -99,6 +172,17 @@ more. A flow's own `env:` block would win over `-e`, so defaults are set with `e
 "+" menu and his page (`-e GROUP= MEMBER=` for others). `invite.yaml` creates a group, invites "Anna
 Marino", joins as her and both leave (`-e FRIEND= FRIEND_EMAIL=`). `account.yaml` signs up a new
 account, renames it, changes its password and deletes it.
+
+`scan-receipt.yaml` refuses and then gives the consent, picks the newest photo, and saves the prefilled
+expense in the first group. `scan-receipt-form.yaml` scans over typed values and withdraws the consent. The
+local backend reads every photo as the same receipt (Trattoria Roma, €42.50) and allows 5 scans a minute per
+account. Maestro can't see the system photo picker, so the photo is tapped by its position.
+
+`notifications.yaml` adds two €2 expenses with the account's first friend: the question about notifications
+comes after the first one and, after "Not now", not after the second. Then the Account row, and `settlr://`
+links with the app running, closed and signed out. In all other flows that question is off:
+`subflows/sign-in.yaml` starts the app with the launch argument `notificationAsk: "off"` (iOS), and
+`notifications.yaml` passes `NOTIFICATION_ASK: "on"`.
 
 ## Rules
 

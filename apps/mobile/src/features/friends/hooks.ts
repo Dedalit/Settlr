@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback, useEffect, useState } from 'react';
 
 import { fetchFriend, fetchFriends, queryKeys } from '@/features/api/endpoints';
+import { suggestNotifications } from '@/features/notifications/ask';
 
 import { answerFriendRequest, removeFriendship, searchUsers, sendFriendRequest, userSearchKeys } from './api';
 import { toFriendDetail, toFriends, toSearchResults } from './model';
@@ -64,6 +65,7 @@ export function useSendFriendRequest() {
         old ? { users: old.users.map((user) => (user.id === userId ? { ...user, requestSent: true } : user)) } : old,
       );
       void client.invalidateQueries({ queryKey: userSearchKeys.all });
+      suggestNotifications();
     },
   });
 }
@@ -74,11 +76,13 @@ export function useAnswerFriendRequest() {
     mutationFn: ({ friendshipId, action }: { friendshipId: number; action: 'accept' | 'reject'; name: string }) =>
       answerFriendRequest(friendshipId, { action }),
     // A new friend can come with a balance from groups you already share.
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (_data, { action }) => {
+      if (action === 'accept') suggestNotifications();
+      return Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.friends }),
         client.invalidateQueries({ queryKey: userSearchKeys.all }),
-      ]),
+      ]);
+    },
   });
 }
 

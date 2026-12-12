@@ -2,7 +2,9 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { deviceNotifications } from '@/features/notifications/device';
 import { queryClient } from '@/features/query/query-client';
+import { balanceWidget } from '@/features/widget/balance-widget';
 
 import { clearEncryptedStorage } from './encrypted-storage';
 import { supabase } from './supabase';
@@ -43,8 +45,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     supabase.auth
       .getSession()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (active) setSession(data.session);
+        // Nobody is signed in (an error only means it couldn't be checked, e.g. offline).
+        if (!data.session && !error) void deviceNotifications.sessionEnded();
       })
       .finally(() => {
         if (active) setLoaded(true);
@@ -54,6 +58,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next);
       if (event === 'SIGNED_OUT') {
+        void deviceNotifications.sessionEnded();
+        balanceWidget.setPerson(null);
         queryClient.clear();
         setRecoveryPending(false);
       }
@@ -80,6 +86,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthContextValue>(() => {
     const signOut = async () => {
+      // First, so the balances disappear from the home screen whatever happens next.
+      balanceWidget.setPerson(null);
+      // While the API still knows who this is: this device stops getting their notifications.
+      await deviceNotifications.signOut();
       await queryClient.cancelQueries();
       // Local scope: signs out this device only, not the user's other devices or the web.
       const { error } = await supabase.auth.signOut({ scope: 'local' });

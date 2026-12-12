@@ -1,0 +1,187 @@
+# Notifications and links, as far as they work without a real push: the question after adding an
+# expense (asked once, "Not now" is respected), the Account row, and settlr:// links while the app
+# runs, when it's closed and when you're signed out.
+#   maestro test e2e/notifications.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!'
+# EMAIL needs a friend and a group (the first of each is used). Adds two €2 expenses with the friend.
+# Tapping a real notification isn't possible from Maestro; see "Notifications" in README.md.
+appId: com.dedalit.settlr
+---
+- runScript:
+    file: scripts/first-friend-and-group.js
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      NOTIFICATION_ASK: "on"
+
+# Nothing is asked at the start.
+- assertNotVisible:
+    id: notifications-sheet
+
+# After an expense: the question, once the expense sheet is gone.
+- runFlow: subflows/friends-open.yaml
+- tapOn:
+    id: friend-row-${output.friendId}
+- extendedWaitUntil:
+    visible:
+      id: friend-add-expense
+    timeout: 15000
+- runFlow: subflows/friend-add-expense.yaml
+- extendedWaitUntil:
+    visible:
+      id: notifications-turn-on
+    timeout: 10000
+- waitForAnimationToEnd
+- assertVisible: Turn on notifications\?
+- assertVisible: Amounts are never shown on your lock screen\.
+- takeScreenshot: notifications-ask
+- tapOn:
+    id: notifications-not-now
+- extendedWaitUntil:
+    notVisible:
+      id: notifications-sheet
+    timeout: 5000
+
+# "Not now": not asked again after the next one.
+- runFlow: subflows/friend-add-expense.yaml
+- extendedWaitUntil:
+    visible:
+      id: notifications-sheet
+    timeout: 5000
+    optional: true
+- assertNotVisible:
+    id: notifications-sheet
+
+# Back goes to the list. The Account row says "Off" and offers the question again.
+- tapOn:
+    text: Home
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- tapOn:
+    id: account-button
+- extendedWaitUntil:
+    visible: Notifications, Off
+    timeout: 10000
+- takeScreenshot: notifications-account-off
+- tapOn:
+    id: account-notifications
+- extendedWaitUntil:
+    visible:
+      id: notifications-turn-on
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn:
+    id: notifications-turn-on
+# The system's own question.
+- tapOn:
+    text: Allow
+    optional: true
+- extendedWaitUntil:
+    visible: Notifications, On
+    timeout: 15000
+- takeScreenshot: notifications-account-on
+
+# Links. Over the sheet that's still open: it closes, and the friend opens in the Friends tab with
+# the list underneath.
+- openLink: settlr://friends/${output.friendId}
+# iOS asks the first time a link opens the app.
+- tapOn:
+    text: Open
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: friend-balance
+    timeout: 15000
+- assertNotVisible:
+    id: account-sheet
+- assertVisible:
+    text: Friends
+    selected: true
+- tapOn:
+    id: BackButton
+- extendedWaitUntil:
+    visible:
+      id: friends-screen
+    timeout: 10000
+# A link to something that can't be opened this way leads to Home.
+- openLink: settlr://account
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- assertNotVisible:
+    id: account-sheet
+
+# With the app closed.
+- stopApp
+- openLink: settlr://groups/${output.groupId}
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+    timeout: 60000
+- assertVisible:
+    text: Groups
+    selected: true
+- takeScreenshot: notifications-link-cold
+- tapOn:
+    id: BackButton
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+# Opened once, not again at the next start.
+- runFlow: subflows/relaunch-to-home.yaml
+
+# Signed out: opens after signing in.
+- tapOn:
+    id: account-button
+- scrollUntilVisible:
+    element:
+      id: account-sign-out
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: account-sign-out
+- tapOn:
+    text: Sign out
+    rightOf: Cancel
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 15000
+- openLink: settlr://groups/${output.groupId}
+- assertVisible:
+    id: sign-in-screen
+- tapOn:
+    id: sign-in-email
+    retryTapIfNoChange: true
+- inputText: ${EMAIL}
+- tapOn:
+    id: sign-in-password
+    retryTapIfNoChange: true
+- inputText: ${PASSWORD}
+- tapOn:
+    id: sign-in-submit
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in-screen
+    timeout: 20000
+# iOS may offer to save the password first (see subflows/sign-in.yaml).
+- tapOn:
+    text: Not Now
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: group-balance
+    commands:
+      - tapOn:
+          point: 41%,58%
+- extendedWaitUntil:
+    visible:
+      id: group-balance
+    timeout: 15000
+- takeScreenshot: notifications-link-after-sign-in

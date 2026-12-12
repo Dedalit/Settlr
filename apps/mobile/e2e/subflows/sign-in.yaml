@@ -2,9 +2,14 @@
 # Same steps as sign-in-and-tabs.yaml, including the "Save Password?" prompt.
 appId: com.dedalit.settlr
 ---
+# NOTIFICATION_ASK=on lets the app offer notifications after an action (e2e/notifications.yaml); in
+# every other flow the question would come up in the middle of something else.
+- evalScript: "${output.notificationAsk = typeof NOTIFICATION_ASK === 'undefined' || !NOTIFICATION_ASK ? 'off' : NOTIFICATION_ASK}"
 - launchApp:
     clearState: true
     clearKeychain: true
+    arguments:
+      notificationAsk: ${output.notificationAsk}
 - extendedWaitUntil:
     visible:
       id: sign-in-screen

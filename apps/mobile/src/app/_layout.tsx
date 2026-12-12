@@ -3,17 +3,20 @@ import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { useUpdateRequired } from '@/features/app-update/update-required';
 import { AuthProvider, useAuth } from '@/features/auth/auth-provider';
+import { startNotifications } from '@/features/notifications/start';
 import { queryClient, startQueryManagers } from '@/features/query/query-client';
+import { useBalanceWidget } from '@/features/widget/use-balance-widget';
 import { useNavigationTheme, useTheme } from '@/theme';
 import type { StackScreenOptions } from '@/theme/navigation';
 
 void SplashScreen.preventAutoHideAsync();
 startQueryManagers();
+startNotifications();
 
 export default function RootLayout() {
   return (
@@ -30,8 +33,10 @@ export default function RootLayout() {
 function RootNavigator() {
   const { status, recoveryPending } = useAuth();
   const updateRequired = useUpdateRequired();
+  useBalanceWidget();
   const navigationTheme = useNavigationTheme();
   const { colors } = useTheme();
+  const { fontScale, height } = useWindowDimensions();
 
   useEffect(() => {
     if (status !== 'loading') SplashScreen.hide();
@@ -51,6 +56,10 @@ function RootNavigator() {
   // Long forms: a page sheet on iOS is the same full-height card on iPhone but much larger than a
   // form sheet on iPad, so the whole form fits. Android keeps its bottom sheet.
   const longSheet: StackScreenOptions = Platform.OS === 'ios' ? { ...sheet, presentation: 'pageSheet' } : sheet;
+
+  // A few lines of text: as much of the screen as they need, all of it for large text.
+  const shortHeight = (530 * fontScale) / height;
+  const shortSheet: StackScreenOptions = { ...sheet, sheetAllowedDetents: shortHeight < 1 ? [shortHeight, 1] : [1] };
 
   return (
     <ThemeProvider value={navigationTheme}>
@@ -72,6 +81,7 @@ function RootNavigator() {
           <Stack.Screen name="invite" options={sheet} />
           <Stack.Screen name="add-friend" options={sheet} />
           <Stack.Screen name="account" options={sheet} />
+          <Stack.Screen name="turn-on-notifications" options={shortSheet} />
         </Stack.Protected>
       </Stack>
       <StatusBar style="auto" />

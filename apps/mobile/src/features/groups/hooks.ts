@@ -13,6 +13,7 @@ import {
   queryKeys,
   renameGroup,
 } from '@/features/api/endpoints';
+import { suggestNotifications } from '@/features/notifications/ask';
 import { invalidateBalances, invalidateGroups } from '@/features/query/invalidate';
 
 import { toGroupDetail, toGroupList, toInvites } from './model';
@@ -51,7 +52,10 @@ export function useCreateGroup() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateGroupRequest) => createGroup(body),
-    onSuccess: () => invalidateGroups(client),
+    onSuccess: () => {
+      suggestNotifications();
+      return invalidateGroups(client);
+    },
   });
 }
 
@@ -99,8 +103,11 @@ export function useAnswerGroupInvite() {
   return useMutation({
     mutationFn: ({ id, action }: { id: number } & AnswerGroupInviteRequest) => answerGroupInvite(id, { action }),
     // Accepting changes your groups and balances; declining only the invite list.
-    onSuccess: (_data, { action }) =>
-      action === 'accept' ? invalidateBalances(client) : client.invalidateQueries({ queryKey: queryKeys.groupInvites }),
+    onSuccess: (_data, { action }) => {
+      if (action !== 'accept') return client.invalidateQueries({ queryKey: queryKeys.groupInvites });
+      suggestNotifications();
+      return invalidateBalances(client);
+    },
   });
 }
 

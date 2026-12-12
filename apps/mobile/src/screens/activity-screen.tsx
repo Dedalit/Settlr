@@ -17,6 +17,7 @@ import {
   groupByDay,
 } from '@/features/activity/model';
 import { useMoney } from '@/features/money';
+import { useClearDeliveredWhileViewing } from '@/features/notifications/use-device-notifications';
 import { useRefresh } from '@/features/query/use-refresh';
 
 import { ActivityRow } from './activity/activity-row';
@@ -28,7 +29,9 @@ export function ActivityScreen() {
   const feed = useActivityFeed();
   const { refreshing, onRefresh } = useRefresh(feed.refetch);
   // Viewing the tab marks your notifications as read (and clears the tab's badge).
-  useMarkReadWhileViewing(useIsFocused());
+  const viewing = useIsFocused();
+  useMarkReadWhileViewing(viewing);
+  useClearDeliveredWhileViewing(viewing);
 
   const option = filterOption(filter);
   const shown = useMemo(() => (feed.entries ? filterEntries(feed.entries, filter) : undefined), [feed.entries, filter]);

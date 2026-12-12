@@ -10,7 +10,8 @@ export interface AmountFieldProps {
   label: string;
   /** The amount in cents, or null while empty or invalid. */
   value: Cents | null;
-  onChange: (cents: Cents | null) => void;
+  /** `text` is what is in the field, also when it isn't an amount (then `cents` is null). */
+  onChange: (cents: Cents | null, text: string) => void;
   error?: string | null;
   autoFocus?: boolean;
   onSubmitEditing?: () => void;
@@ -45,7 +46,7 @@ export function AmountField({ label, value, onChange, error, autoFocus, onSubmit
           onChangeText={(next) => {
             const cleaned = next.replace(/[^0-9.,\s]/g, '').slice(0, 16);
             setText(cleaned);
-            onChange(parseAmount(cleaned));
+            onChange(parseAmount(cleaned), cleaned);
           }}
           placeholder={`0${decimalSeparator}00`}
           placeholderTextColor={colors.placeholder}

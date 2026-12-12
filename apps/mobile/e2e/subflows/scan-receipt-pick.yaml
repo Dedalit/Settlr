@@ -1,0 +1,29 @@
+# On the "Scan receipt" step: opens the photo picker, taps the newest photo and waits until the
+# receipt has been read. The system picker runs in its own process and Maestro only sees the app
+# behind it: hence a tap by position after a pause (the picker's first start is slow), and a second
+# try, because a tap that comes too early closes it.
+appId: com.dedalit.settlr
+---
+- repeat:
+    times: 2
+    while:
+      notVisible:
+        id: receipt-note
+    commands:
+      - tapOn:
+          id: scan-library
+          optional: true
+      - extendedWaitUntil:
+          visible:
+            id: nothing-just-a-pause
+          timeout: 5000
+          optional: true
+      - tapOn:
+          point: 16%,25%
+      - extendedWaitUntil:
+          visible:
+            id: receipt-note
+          timeout: 20000
+          optional: true
+- assertVisible:
+    id: receipt-note

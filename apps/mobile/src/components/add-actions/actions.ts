@@ -7,6 +7,8 @@ export interface AddAction {
   title: string;
   iosIcon: SFSymbolName;
   href: Href;
+  /** Can't be started offline (the others explain it on their own screen). */
+  needsConnection?: boolean;
 }
 
 /** The "+" menu on the tab screens. */
@@ -17,6 +19,7 @@ export const ADD_ACTIONS: readonly AddAction[] = [
     title: 'Scan receipt',
     iosIcon: 'doc.text.viewfinder',
     href: { pathname: '/add-expense', params: { source: 'scan' } },
+    needsConnection: true,
   },
   { id: 'settle-up', title: 'Settle up', iosIcon: 'arrow.left.arrow.right', href: '/settle-up' },
 ];

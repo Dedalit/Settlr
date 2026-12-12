@@ -1,7 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, Keyboard, StyleSheet, View } from 'react-native';
 
 import { AmountField } from '@/components/amount-field';
 import { Avatar } from '@/components/avatar';
@@ -39,6 +39,17 @@ import { useFriend, useFriends } from '@/features/friends/hooks';
 import { useGroup, useGroups } from '@/features/groups/hooks';
 import { type Cents, formatAmountForInput, parseAmount, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
+import {
+  EMPTY_DRAFT,
+  type ExpenseDraft,
+  type ReceiptPrefill,
+  applyPrefill,
+  describeFields,
+  prefillConflicts,
+} from '@/features/receipts/prefill';
+import { useReceiptScan } from '@/features/receipts/use-receipt-scan';
+import { ReceiptNote } from '@/screens/receipts/receipt-note';
+import { ScanSteps } from '@/screens/receipts/scan-steps';
 import { spacing } from '@/theme';
 
 const DESCRIPTION_MAX_LENGTH = 100;
@@ -55,6 +66,7 @@ const CATEGORY_OPTIONS: readonly SelectOption[] = [
 ];
 
 export interface AddExpenseSheetProps {
+  /** 'scan': from "Scan receipt" in the "+" menu. The receipt comes first, then the group or friend. */
   source?: string;
   /** Opened from a group: the group is chosen and can't be changed. */
   groupId?: number | null;
@@ -65,6 +77,9 @@ export interface AddExpenseSheetProps {
 type Pick = { kind: 'group' | 'friend'; id: number };
 
 export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId: fixedFriendId = null }: AddExpenseSheetProps) {
+  const router = useRouter();
+  const online = useIsOnline();
+  const { format } = useMoney();
   const [picked, setPicked] = useState<Pick | null>(null);
   const fixed: Pick | null =
     fixedGroupId !== null
@@ -73,36 +88,109 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
         ? { kind: 'friend', id: fixedFriendId }
         : null;
   const target = fixed ?? picked;
-  const onChangeTarget = fixed === null ? () => setPicked(null) : undefined;
+  // What a receipt can fill in lives here rather than in the form, so it's still there when
+  // another group or friend is chosen.
+  const [draft, setDraft] = useState<ExpenseDraft>(EMPTY_DRAFT);
+  const [receipt, setReceipt] = useState<ReceiptPrefill | null>(null);
+  const [amountVersion, setAmountVersion] = useState(0);
 
-  if (source === 'scan') {
-    return (
-      <FormScreen plain testID="add-expense-sheet">
-        <SheetHeader title="Scan receipt" closeTitle="Cancel" />
-        <EmptyState
-          icon={{ ios: 'doc.text.viewfinder', android: 'document_scanner' }}
-          title="Receipt scanning"
-          message="Scanning a receipt to fill in the expense comes later."
-        />
-      </FormScreen>
+  function changeTarget() {
+    setPicked(null);
+    // The next form starts with an empty amount field when this one has no readable amount.
+    setDraft((current) => ({ ...current, unreadableTotal: false }));
+  }
+  const onChangeTarget = fixed === null ? changeTarget : undefined;
+
+  const scanFirst = source === 'scan';
+  const scan = useReceiptScan(onReceiptRead, { openAtStart: scanFirst });
+  const scanning = scan.state.step !== 'off';
+  // Opened with "Scan receipt" and the form hasn't been on screen yet: leaving closes the sheet.
+  const [formSeen, setFormSeen] = useState(!scanFirst);
+
+  function startScan() {
+    Keyboard.dismiss();
+    void scan.session.open();
+  }
+
+  function leaveScan() {
+    if (!formSeen) router.back();
+    else scan.session.close();
+  }
+
+  function typeInstead() {
+    setFormSeen(true);
+    scan.session.close();
+  }
+
+  function onReceiptRead(prefill: ReceiptPrefill) {
+    setFormSeen(true);
+    const conflicts = prefillConflicts(draft, receipt, prefill);
+    if (conflicts.length === 0) {
+      fillIn(prefill, false);
+      return;
+    }
+    Alert.alert(
+      'Replace what you entered?',
+      `The receipt says:\n${describeFields(prefill, conflicts, format)}`,
+      [
+        { text: 'Keep mine', style: 'cancel', onPress: () => fillIn(prefill, false) },
+        { text: 'Replace', onPress: () => fillIn(prefill, true) },
+      ],
+      { cancelable: false },
     );
   }
 
+  function fillIn(prefill: ReceiptPrefill, replace: boolean) {
+    const next = applyPrefill(draft, receipt, prefill, replace);
+    setDraft(next);
+    setReceipt(prefill);
+    if (next.total !== draft.total || next.unreadableTotal !== draft.unreadableTotal) {
+      setAmountVersion((version) => version + 1);
+    }
+    AccessibilityInfo.announceForAccessibilityWithOptions(
+      target === null
+        ? 'Receipt read. Now choose who shares the expense.'
+        : 'Receipt read. Check the details before saving.',
+      { queue: true },
+    );
+  }
+
+  const form: ExpenseFormProps = {
+    draft,
+    onDraftChange: (change) => setDraft((current) => ({ ...current, ...change })),
+    amountVersion,
+    onChangeTarget,
+  };
+
   return (
     <FormScreen testID="add-expense-sheet">
-      <SheetHeader title="Add expense" closeTitle="Cancel" />
-      {target === null ? (
-        <TargetPicker onPick={setPicked} />
-      ) : target.kind === 'group' ? (
-        <GroupExpenseForm
-          // A different group or friend starts a new form (and a new clientId).
-          key={`group-${target.id}`}
-          groupId={target.id}
-          onChangeTarget={onChangeTarget}
+      {scanning ? <ScanSteps scan={scan} onExit={leaveScan} onType={typeInstead} /> : null}
+      {/* Stays mounted while scanning, so nothing that was entered is lost. */}
+      <View style={[styles.content, scanning ? styles.hidden : null]}>
+        <SheetHeader title="Add expense" closeTitle="Cancel" />
+        {receipt ? <ReceiptNote receipt={receipt} withSummary={target === null} /> : null}
+        <Button
+          title={receipt ? 'Scan another receipt' : 'Scan receipt'}
+          variant="tinted"
+          onPress={startScan}
+          disabled={!online}
+          accessibilityHint={
+            online
+              ? 'Fills in the expense from a photo'
+              : "You're offline. Receipts can be scanned once you're back online."
+          }
+          block
+          testID="expense-scan"
         />
-      ) : (
-        <FriendExpenseForm key={`friend-${target.id}`} friendId={target.id} onChangeTarget={onChangeTarget} />
-      )}
+        {target === null ? (
+          <TargetPicker onPick={setPicked} />
+        ) : target.kind === 'group' ? (
+          // A different group or friend starts a new form (and a new clientId).
+          <GroupExpenseForm key={`group-${target.id}`} groupId={target.id} {...form} />
+        ) : (
+          <FriendExpenseForm key={`friend-${target.id}`} friendId={target.id} {...form} />
+        )}
+      </View>
     </FormScreen>
   );
 }
@@ -171,20 +259,28 @@ function TargetPicker({ onPick }: { onPick: (pick: Pick) => void }) {
   );
 }
 
-function GroupExpenseForm({ groupId, onChangeTarget }: { groupId: number; onChangeTarget?: () => void }) {
+interface ExpenseFormProps {
+  draft: ExpenseDraft;
+  onDraftChange: (change: Partial<ExpenseDraft>) => void;
+  /** Changes when a receipt changes the amount, so the amount field knows to show the new value. */
+  amountVersion: number;
+  onChangeTarget?: () => void;
+}
+
+function GroupExpenseForm({ groupId, ...form }: ExpenseFormProps & { groupId: number }) {
   const group = useGroup(groupId);
   // Your account tells which member is you: "Paid by" defaults to you, never to someone else.
   const me = useMe();
   if (!me.data) return <QueryFallback query={me} subject="your account" loadingLabel="Loading" />;
   if (!group.data) return <QueryFallback query={group} subject="this group" loadingLabel="Loading the group" />;
-  return <ExpenseForm target={groupExpenseTarget(group.data)} onChangeTarget={onChangeTarget} />;
+  return <ExpenseForm target={groupExpenseTarget(group.data)} {...form} />;
 }
 
 /** You and the friend; the friend's page says who you are. */
-function FriendExpenseForm({ friendId, onChangeTarget }: { friendId: number; onChangeTarget?: () => void }) {
+function FriendExpenseForm({ friendId, ...form }: ExpenseFormProps & { friendId: number }) {
   const friend = useFriend(friendId);
   if (!friend.data) return <QueryFallback query={friend} subject="this friend" loadingLabel="Loading" />;
-  return <ExpenseForm target={friendExpenseTarget(friend.data)} onChangeTarget={onChangeTarget} />;
+  return <ExpenseForm target={friendExpenseTarget(friend.data)} {...form} />;
 }
 
 type Texts = Readonly<Record<number, string>>;
@@ -198,7 +294,13 @@ function parsedValues<T>(ids: readonly number[], texts: Texts, parse: (text: str
   return values;
 }
 
-function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChangeTarget?: () => void }) {
+function ExpenseForm({
+  target,
+  draft: { description, total, category },
+  onDraftChange,
+  amountVersion,
+  onChangeTarget,
+}: ExpenseFormProps & { target: ExpenseTarget }) {
   const router = useRouter();
   const online = useIsOnline();
   const { format, locale, decimalSeparator } = useMoney();
@@ -208,9 +310,6 @@ function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChan
   const memberIds = members.map((member) => member.id);
   const me = members.find((member) => member.isMe);
 
-  const [description, setDescription] = useState('');
-  const [total, setTotal] = useState<Cents | null>(null);
-  const [category, setCategory] = useState<string | null>(null);
   const [payerId, setPayerId] = useState<number | null>(null);
   // null: everyone (also members who join while the form is open).
   const [selected, setSelected] = useState<readonly number[] | null>(null);
@@ -293,7 +392,7 @@ function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChan
       <TextField
         label="Description"
         value={description}
-        onChangeText={setDescription}
+        onChangeText={(text) => onDraftChange({ description: text })}
         placeholder="e.g. Dinner"
         maxLength={DESCRIPTION_MAX_LENGTH}
         autoCapitalize="sentences"
@@ -301,7 +400,17 @@ function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChan
         error={descriptionError}
         testID="expense-description"
       />
-      <AmountField label="Amount" value={total} onChange={setTotal} error={amountError} testID="expense-amount" />
+      <AmountField
+        // The field keeps its own text while typing: an amount from a receipt starts it afresh.
+        key={amountVersion}
+        label="Amount"
+        value={total}
+        onChange={(cents, text) =>
+          onDraftChange({ total: cents, unreadableTotal: cents === null && text.trim() !== '' })
+        }
+        error={amountError}
+        testID="expense-amount"
+      />
 
       <Section>
         <SelectRow
@@ -316,7 +425,7 @@ function ExpenseForm({ target, onChangeTarget }: { target: ExpenseTarget; onChan
           label="Category"
           options={CATEGORY_OPTIONS}
           selectedId={category ?? 'none'}
-          onSelect={(id) => setCategory(id === 'none' ? null : id)}
+          onSelect={(id) => onDraftChange({ category: id === 'none' ? null : id })}
           testID="expense-category"
         />
       </Section>
@@ -498,6 +607,8 @@ function splitSummary(
 }
 
 const styles = StyleSheet.create({
+  content: { gap: spacing.xl },
+  hidden: { display: 'none' },
   split: { gap: spacing.sm },
   splitTitle: { paddingHorizontal: spacing.lg },
   summary: { paddingHorizontal: spacing.lg },

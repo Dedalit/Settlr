@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/features/api/api';
 import { fetchFriends, queryKeys } from '@/features/api/endpoints';
 import { parseApiDate } from '@/features/dates/dates';
+import { suggestNotifications } from '@/features/notifications/ask';
 
 import type { InvitableFriend, PendingInvite } from './model';
 
@@ -50,6 +51,7 @@ export function useInviteToGroup(groupId: number) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (userId: number) => inviteToGroup(groupId, userId),
+    onSuccess: suggestNotifications,
     onSettled: () => client.invalidateQueries({ queryKey: groupPendingInvitesKey(groupId) }),
   });
 }

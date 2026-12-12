@@ -17,6 +17,8 @@ import { env } from '@/features/config/env';
 import { ChangePasswordPage } from '@/screens/account/change-password-page';
 import { DeleteAccountPage } from '@/screens/account/delete-account-page';
 import { EditNamePage } from '@/screens/account/edit-name-page';
+import { NotificationsSection } from '@/screens/account/notifications-section';
+import { ReceiptScanningRow } from '@/screens/receipts/receipt-scanning-row';
 import { spacing, useTheme } from '@/theme';
 
 type Page = 'account' | 'name' | 'password' | 'delete';
@@ -114,8 +116,14 @@ function AccountPage({ email, onOpen }: { email: string; onOpen: (page: Page) =>
         <ListRow title="Email" value={email} testID="account-email" />
       </Section>
 
+      <NotificationsSection />
+
       <Section title="Security">
         <ListRow title="Change password" onPress={() => onOpen('password')} testID="account-change-password" />
+      </Section>
+
+      <Section title="Privacy" footer="Receipt photos are read by Anthropic's AI. Settlr asks before the first one.">
+        <ReceiptScanningRow />
       </Section>
 
       <Section title="About">
