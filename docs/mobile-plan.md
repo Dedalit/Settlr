@@ -46,7 +46,7 @@ Home (stats, three charts with one cross-platform library + text summaries, rece
 ## Status (2026-12-13)
 Milestones 1 to 4 are built on the branch `mobile`. Tests: 67 API checks, 528 app unit tests, and 14 Maestro flows on both an iPhone and an iPad simulator. The app was also tried on a real iPhone against the local test backend, with a camera scan and the widget.
 
-Before the code goes live: merge the website work (`dev`), apply `supabase/drafts/` in the order given in `AGENTS.md`, then deploy. The accounts and keys in `docs/mobile-setup.md` are needed for push notifications, reading real receipts and Android.
+The website work (`dev`, PR #20) is live since 2026-12-13. Before this branch goes live: apply `supabase/drafts/` in the order given in `AGENTS.md`, then deploy. The accounts and keys in `docs/mobile-setup.md` are needed for push notifications, reading real receipts and Android.
 
 Not checked yet:
 - Android: only the JavaScript bundle has been built. The first EAS build will be the first native compile.
