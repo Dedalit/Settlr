@@ -193,6 +193,70 @@ try {
     assert.equal((await q(`select count(*)::int n from notifications`))[0].n, notifBefore[0].n);
     assert.equal((await q(`select count(*)::int n from activity_log where payload->>'expense_id'=$1`, [String(first.json.expenseId)]))[0].n, 1);
   });
+  // A form that was changed after a save that timed out comes back with the same clientId.
+  const taxi = { description: "Taxi", amount: 10, paidByUserId: 1, splits, groupId: gid, clientId };
+  const expenseCount = async () => (await q(`select count(*)::int n from expenses`))[0].n;
+  const conflicts = (r) => {
+    assert.deepEqual([r.status, r.json.code], [409, "client_id_conflict"], JSON.stringify(r.json));
+    assert.match(r.json.message, /already (saved|recorded)/);
+  };
+  await check("changed expense with a used clientId → 409, nothing written", async () => {
+    const n0 = await expenseCount();
+    const log0 = await q(`select count(*)::int n from activity_log`);
+    const otherSplits = splits.map((s, i) => ({ ...s, amount: i === 0 ? s.amount + 1 : i === 1 ? s.amount - 1 : s.amount }));
+    for (const change of [
+      { description: "Taxi home" },
+      { amount: 10.01, splits: splits.map((s, i) => (i === 0 ? { ...s, amount: Math.round((s.amount + 0.01) * 100) / 100 } : s)) },
+      { paidByUserId: splits[1].userId },
+      { splits: otherSplits },
+      { splits: [{ userId: 1, amount: 10 }] },
+      { category: "transport" },
+      { groupId: undefined, friendId: splits[1].userId },
+      { description: "" },
+    ]) {
+      conflicts(await api("POST", "/api/expenses", { user: 1, body: { ...taxi, ...change } }));
+    }
+    assert.equal(await expenseCount(), n0);
+    assert.deepEqual(await q(`select count(*)::int n from activity_log`), log0);
+    // The original request is still answered, also when it's written down differently.
+    for (const same of [{}, { description: " Taxi " }, { amount: "10.00" }, { splits: [...splits].reverse() }, { category: "" }]) {
+      const r = await api("POST", "/api/expenses", { user: 1, body: { ...taxi, ...same } });
+      assert.deepEqual([r.status, r.json.expenseId], [200, first.json.expenseId], JSON.stringify(r.json));
+    }
+    // With a new clientId the changed one is saved too.
+    const r = await api("POST", "/api/expenses", { user: 1, body: { ...taxi, description: "Taxi home", clientId: crypto.randomUUID() } });
+    assert.equal(r.status, 200);
+    assert.notEqual(r.json.expenseId, first.json.expenseId);
+    assert.equal(await expenseCount(), n0 + 1);
+  });
+  await check("a refused expense doesn't use up its clientId", async () => {
+    const n0 = await expenseCount();
+    const body = { ...taxi, clientId: crypto.randomUUID() };
+    assert.equal((await api("POST", "/api/expenses", { user: 1, body: { ...body, splits: [{ userId: 1, amount: 3 }] } })).json.code, "validation_failed");
+    assert.equal((await api("POST", "/api/expenses", { user: 1, body })).status, 200);
+    assert.equal(await expenseCount(), n0 + 1);
+  });
+  await check("two versions of an expense at the same moment: one saved, one 409", async () => {
+    for (let round = 0; round < 8; round++) {
+      const n0 = await expenseCount();
+      const body = { ...taxi, clientId: crypto.randomUUID() };
+      const versions = [body, { ...body, description: "Taxi home" }, body, { ...body, description: "Taxi home" }];
+      const answers = await Promise.all(versions.map((v) => api("POST", "/api/expenses", { user: 1, body: v })));
+      assert.equal(await expenseCount(), n0 + 1);
+      const [{ description }] = await q(`select description from expenses where client_id = $1`, [body.clientId]);
+      answers.forEach((r, i) => (versions[i].description === description ? assert.equal(r.status, 200) : conflicts(r)));
+    }
+  });
+  await check("without a clientId (the web) every expense counts; a row without a hash answers as before", async () => {
+    const n0 = await expenseCount();
+    for (let i = 0; i < 2; i++) assert.equal((await api("POST", "/api/expenses", { user: 1, body: { ...taxi, clientId: undefined } })).status, 200);
+    assert.equal(await expenseCount(), n0 + 2);
+    const body = { ...taxi, clientId: crypto.randomUUID() };
+    const saved = await api("POST", "/api/expenses", { user: 1, body });
+    await q(`update expenses set request_hash = null where client_id = $1`, [body.clientId]);
+    const r = await api("POST", "/api/expenses", { user: 1, body: { ...body, description: "Taxi home" } });
+    assert.deepEqual([r.status, r.json.expenseId], [200, saved.json.expenseId]);
+  });
   await check("payer and splits saved with the expense", async () => {
     const p = await q(`select count(*)::int n from paid_by where expense_id=$1`, [first.json.expenseId]);
     const s = await q(`select count(*)::int n from expense_split where expense_id=$1`, [first.json.expenseId]);
@@ -624,6 +688,48 @@ try {
     assert.equal(await logged(), 2);
     const rows = await q(`select client_id from settlements where id = any($1) order by id`, [json.settlements.map((s) => s.id)]);
     assert.deepEqual(rows.map((r) => r.client_id), [cid, null]);
+  });
+  await check("a capped payment recognises its retry; a changed one → 409, nothing written", async () => {
+    const [a, b, c] = await newPeople("Pia", "Roy", "Sam");
+    const g = await groupWith("Cap", a, b, c);
+    const g2 = await groupWith("Cap 2", a, b);
+    await addDebt(g, b, a, 20);
+    await addDebt(g, c, a, 20);
+    const sent = { clientId: crypto.randomUUID(), groupId: g, note: "Cash" };
+    const json = await paid(a, b, 50, sent);
+    assert.deepEqual(recorded(json), [[g, 20, b.id]]);
+    await addDebt(g, b, a, 40); // owed again, so a payment would be possible
+    await addDebt(g2, b, a, 5);
+    const n0 = [await settlementCount(a, b), await settlementCount(a, c)];
+    for (const again of [[50, sent], [50.001, { ...sent, note: " Cash " }]]) assert.deepEqual(await paid(a, b, ...again), json);
+    conflicts(await pay(a, b, 20, sent)); // what was recorded, but not what was asked
+    conflicts(await pay(a, b, 40, sent));
+    conflicts(await pay(a, b, 50, { ...sent, note: "Bank transfer" }));
+    conflicts(await pay(a, b, 50, { ...sent, note: undefined }));
+    conflicts(await pay(a, b, 50, { ...sent, groupId: g2 }));
+    conflicts(await pay(a, b, 50, { ...sent, groupId: undefined }));
+    conflicts(await pay(a, c, 50, sent));
+    assert.deepEqual([await settlementCount(a, b), await settlementCount(a, c)], n0);
+    assert.deepEqual(recorded(await paid(a, b, 15, { ...sent, clientId: crypto.randomUUID() })), [[g, 15, b.id]]);
+  });
+  await check("two versions of a payment at the same moment: one recorded, one 409", async () => {
+    for (let round = 0; round < 8; round++) {
+      const [a, b, c] = await newPeople("Tia", "Uli", "Val");
+      const g = await groupWith("Versions", a, b, c);
+      await addDebt(g, b, a, 30);
+      await addDebt(g, c, a, 30);
+      const sent = { clientId: crypto.randomUUID() };
+      // Another amount (same two people, one waits for the other) or another person (nobody waits).
+      const answers = await Promise.all([pay(a, b, 10, sent), round % 2 ? pay(a, c, 10, sent) : pay(a, b, 12, sent)]);
+      assert.equal((await settlementCount(a, b)) + (await settlementCount(a, c)), 1);
+      const [ok, refused] = answers[0].status === 200 ? answers : answers.reverse();
+      assert.equal(ok.status, 200, JSON.stringify(ok.json));
+      conflicts(refused);
+    }
+    // With two different people the unique index decides, and the API turns its error into the 409.
+    for (let i = errors.length - 1; i >= 0; i--) {
+      if (/record_settlement .*"23505".*settlements_created_by_client_id_idx/.test(String(errors[i]))) errors.splice(i, 1);
+    }
   });
   await check("simultaneous payments don't overpay", async () => {
     const cid = () => ({ clientId: crypto.randomUUID() });

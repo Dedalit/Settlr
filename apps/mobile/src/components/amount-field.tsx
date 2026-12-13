@@ -37,7 +37,7 @@ export function AmountField({ label, value, onChange, error, autoFocus, onSubmit
         {label}
       </Text>
       <View style={[styles.field, { backgroundColor: colors.fill, borderColor: message ? colors.danger : 'transparent' }]}>
-        <Text variant="title" tone="secondary" importantForAccessibility="no">
+        <Text variant="title" tone="secondary" importantForAccessibility="no" maxFontSizeMultiplier={MAX_SCALE}>
           €
         </Text>
         <TextInput
@@ -52,6 +52,7 @@ export function AmountField({ label, value, onChange, error, autoFocus, onSubmit
           placeholderTextColor={colors.placeholder}
           selectionColor={colors.tint}
           keyboardType="decimal-pad"
+          maxFontSizeMultiplier={MAX_SCALE}
           returnKeyType="done"
           autoFocus={autoFocus}
           onSubmitEditing={onSubmitEditing}
@@ -69,6 +70,9 @@ export function AmountField({ label, value, onChange, error, autoFocus, onSubmit
     </View>
   );
 }
+
+/** Already large text: at the largest sizes an amount wouldn't fit and its last digits would be cut off. */
+const MAX_SCALE = 1.8;
 
 const styles = StyleSheet.create({
   container: { gap: spacing.xs + 2 },

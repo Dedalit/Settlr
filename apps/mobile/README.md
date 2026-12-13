@@ -57,8 +57,10 @@ e2e/            Maestro flows (+ subflows/, scripts/)
   app's models (`features/groups/model.ts`).
 - Expense splits (`features/expenses/split.ts`): equal, custom amounts or percentages, always in
   whole cents and always adding up exactly (leftover cents go to the payer first for equal splits,
-  by largest remainder for percentages). Each add-expense form makes one `clientId` (UUID) and
-  resends it when saving is retried, so a request that got through isn't saved twice.
+  by largest remainder for percentages). Each add-expense and
+  settle-up sheet makes one `clientId` (UUID) and resends it until something is saved, so a request that
+  got through isn't saved twice. If the form was changed in between, the API answers `client_id_conflict`
+  and the person chooses: keep the saved version, or save this one too (`features/query/save-attempt.ts`).
 
 ## Receipt scanning
 

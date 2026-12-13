@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createExpense } from '@/features/api/endpoints';
 import { suggestNotifications } from '@/features/notifications/ask';
 import { invalidateBalances } from '@/features/query/invalidate';
+import { isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
 
 /**
  * Saves an expense. Never retried automatically; the form resends the same `clientId` when the
@@ -17,6 +18,10 @@ export function useCreateExpense() {
     onSuccess: () => {
       void invalidateBalances(client);
       suggestNotifications();
+    },
+    // It may have been saved after all: then the screens behind the sheet show it.
+    onError: (error) => {
+      if (mayBeSaved(error) || isSavedDifferently(error)) void invalidateBalances(client);
     },
   });
 }

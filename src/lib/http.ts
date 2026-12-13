@@ -33,7 +33,8 @@ export type ApiErrorCode =
   | "not_friends"
   // 400: leaving a group while you still have a balance in it
   | "outstanding_balance"
-  // 409: the clientId was already used for a request this account can no longer see
+  // 409: the clientId was already used for a request with other contents (or one this account can no
+  // longer see). The first version was saved; this one wasn't. See src/lib/request-hash.ts
   | "client_id_conflict"
   // 426: the app is older than the minimum version (src/lib/app-version.ts)
   | "update_required"

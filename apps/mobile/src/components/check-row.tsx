@@ -85,7 +85,9 @@ const styles = StyleSheet.create({
   pressable: {
     flexGrow: 1,
     flexShrink: 1,
-    flexBasis: 200,
+    // With large text `trailing` goes below the name, instead of leaving it one letter per line.
+    // (A minimum width, because Yoga doesn't use flexBasis here when it decides where to wrap.)
+    minWidth: 200,
     minHeight: sizes.row,
     flexDirection: 'row',
     alignItems: 'center',

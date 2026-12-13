@@ -1,7 +1,7 @@
 -- Settling up with someone without choosing a group, and balances after leaving a group.
 --
--- DRAFT. Not applied anywhere. Apply after expenses_atomic.sql (it uses settlements.client_id and
--- created_by) and before deploying the code that calls record_settlement() (POST /api/settlements):
+-- DRAFT. Not applied anywhere. Apply after expenses_atomic.sql (it uses settlements.client_id,
+-- request_hash and created_by) and before deploying the code that calls record_settlement() (POST /api/settlements):
 -- until this is applied, recording a payment fails with a 500. The code deployed before it keeps
 -- working after it's applied.
 --
@@ -25,8 +25,8 @@ begin
   if (
     select count(*)
     from information_schema.columns c
-    where c.table_schema = 'public' and c.table_name = 'settlements' and c.column_name in ('client_id', 'created_by')
-  ) <> 2 then
+    where c.table_schema = 'public' and c.table_name = 'settlements' and c.column_name in ('client_id', 'request_hash', 'created_by')
+  ) <> 3 then
     raise exception 'Apply expenses_atomic.sql before settle_friend.sql';
   end if;
 end;
@@ -201,7 +201,8 @@ $$;
 --    after the groups' settlements are in: hence one insert per settlement, the remainder last.
 --
 --    With a p_client_id the caller has used before, nothing is written and that payment's settlements
---    are returned with created = false. Only the first settlement carries the client_id (it's unique).
+--    are returned with created = false and the request_hash stored with it, for the caller to compare
+--    with its own. Only the first settlement carries the client_id (it's unique) and the request_hash.
 --    The settlements of one payment are the ones with the same created_by, created_at and two people:
 --    created_at is the time of the transaction, and callers can't set it or created_by themselves.
 create or replace function public.record_settlement(
@@ -209,7 +210,8 @@ create or replace function public.record_settlement(
   p_amount numeric,
   p_group_id bigint default null,
   p_note text default null,
-  p_client_id uuid default null
+  p_client_id uuid default null,
+  p_request_hash text default null
 )
 returns table (
   settlement_id bigint,
@@ -217,7 +219,8 @@ returns table (
   payer_id bigint,
   payee_id bigint,
   amount numeric,
-  created boolean
+  created boolean,
+  request_hash text
 )
 language plpgsql
 volatile
@@ -229,6 +232,7 @@ declare
   v_me bigint := (select u.id from public.users u where u.auth_id = (select auth.uid()));
   v_amount numeric := round(p_amount, 2);
   v_client_id uuid := p_client_id;
+  v_request_hash text := p_request_hash;
   v_part record;
 begin
   if v_me is null then
@@ -247,7 +251,7 @@ begin
 
   if p_client_id is not null then
     return query
-      select s.id, s.group_id, s.payer_id, s.payee_id, s.amount, false
+      select s.id, s.group_id, s.payer_id, s.payee_id, s.amount, false, f.request_hash
       from public.settlements f
       join public.settlements s
         on s.created_by = f.created_by
@@ -323,7 +327,7 @@ begin
     where s.amount > 0
     order by s.group_id is null, s.due desc, s.group_id
   loop
-    insert into public.settlements as s (group_id, payer_id, payee_id, amount, note, client_id)
+    insert into public.settlements as s (group_id, payer_id, payee_id, amount, note, client_id, request_hash)
     values (
       v_part.group_id,
       -- a positive balance means the other person owes the caller
@@ -331,16 +335,18 @@ begin
       case when v_part.balance > 0 then v_me else p_other_id end,
       v_part.amount,
       nullif(p_note, ''),
-      v_client_id
+      v_client_id,
+      v_request_hash
     )
-    returning s.id, s.group_id, s.payer_id, s.payee_id, s.amount, true
-    into settlement_id, group_id, payer_id, payee_id, amount, created;
+    returning s.id, s.group_id, s.payer_id, s.payee_id, s.amount, true, p_request_hash
+    into settlement_id, group_id, payer_id, payee_id, amount, created, request_hash;
 
     v_client_id := null;
+    v_request_hash := null;
     return next;
   end loop;
 end;
 $$;
 
-revoke execute on function public.record_settlement(bigint, numeric, bigint, text, uuid) from public, anon;
-grant execute on function public.record_settlement(bigint, numeric, bigint, text, uuid) to authenticated;
+revoke execute on function public.record_settlement(bigint, numeric, bigint, text, uuid, text) from public, anon;
+grant execute on function public.record_settlement(bigint, numeric, bigint, text, uuid, text) to authenticated;

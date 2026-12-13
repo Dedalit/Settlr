@@ -13,6 +13,9 @@
 --     as client_id) and sends the same one when it retries after a timeout or a lost connection. A
 --     second request with the same client_id from the same person returns the first row instead of
 --     creating another one.
+--   * request_hash is a SHA-256 of the request that wrote the row (src/lib/request-hash.ts). The API
+--     compares it when a client_id comes back: someone who changed the form after a timeout must hear
+--     that the first version was saved, not get its answer as if the changes were saved.
 
 -- 0. Checks. Stop here if the hosted schema isn't what this file expects.
 do $$
@@ -28,21 +31,25 @@ end;
 $$;
 
 -- 1. Expenses: client_id, unique per author. NULL (the web, older apps) never conflicts.
-alter table public.expenses add column if not exists client_id uuid;
+alter table public.expenses
+  add column if not exists client_id uuid,
+  add column if not exists request_hash text;
 
 create unique index if not exists expenses_created_by_client_id_idx
   on public.expenses (created_by, client_id)
   where client_id is not null;
 
 -- No-ops if authenticated already has the table-wide privileges; needed if the hosted table only has
--- column grants. client_id is only ever the caller's own random value, so reading it reveals nothing.
-grant select (client_id), insert (client_id) on table public.expenses to authenticated;
+-- column grants. client_id is only ever the caller's own random value, and request_hash is made from
+-- values that are in the row and its splits, so reading them reveals nothing.
+grant select (client_id, request_hash), insert (client_id, request_hash) on table public.expenses to authenticated;
 
 -- 2. Settlements: client_id, unique per person who recorded it. Settlements had no author column, so
 --    created_by is added and always filled in by the database from the signed-in user (it isn't in the
 --    insert grant, so a request can't set it). Existing settlements keep created_by NULL.
 alter table public.settlements
   add column if not exists client_id uuid,
+  add column if not exists request_hash text,
   add column if not exists created_by bigint references public.users (id) on delete set null;
 
 create unique index if not exists settlements_created_by_client_id_idx
@@ -67,10 +74,11 @@ create or replace trigger settlements_set_created_by
 before insert on public.settlements
 for each row execute function public.set_settlement_created_by();
 
--- Same columns as in 20261208033627_protect_groups_from_outsiders.sql, plus client_id. Settlements
--- still can't be updated or deleted.
-grant insert (group_id, payer_id, payee_id, amount, note, client_id) on table public.settlements to authenticated;
-grant select (client_id, created_by) on table public.settlements to authenticated;
+-- Same columns as in 20261208033627_protect_groups_from_outsiders.sql, plus client_id and
+-- request_hash. Settlements still can't be updated or deleted.
+grant insert (group_id, payer_id, payee_id, amount, note, client_id, request_hash)
+  on table public.settlements to authenticated;
+grant select (client_id, created_by, request_hash) on table public.settlements to authenticated;
 
 -- 3. Creates an expense with its payer and its splits, all or nothing.
 --
@@ -81,7 +89,8 @@ grant select (client_id, created_by) on table public.settlements to authenticate
 --
 --    With a p_client_id the caller has used before, nothing is written and that expense is returned with
 --    created = false. That includes two identical requests at the same moment: the second waits on the
---    unique index for the first to commit and then returns its expense.
+--    unique index for the first to commit and then returns its expense. request_hash is the one stored
+--    with the returned expense: the caller compares it with its own.
 create or replace function public.create_expense(
   p_group_id bigint,
   p_description text,
@@ -90,9 +99,10 @@ create or replace function public.create_expense(
   p_splits jsonb,
   p_category text default null,
   p_img_url text default null,
-  p_client_id uuid default null
+  p_client_id uuid default null,
+  p_request_hash text default null
 )
-returns table (expense_id bigint, created boolean)
+returns table (expense_id bigint, created boolean, request_hash text)
 language plpgsql
 security invoker
 set search_path = ''
@@ -101,6 +111,7 @@ as $$
 declare
   v_me bigint := (select u.id from public.users u where u.auth_id = (select auth.uid()));
   v_id bigint;
+  v_hash text;
 begin
   if v_me is null then
     raise exception 'You need to be signed in' using errcode = '42501';
@@ -111,24 +122,24 @@ begin
   end if;
 
   if p_client_id is not null then
-    select e.id into v_id
+    select e.id, e.request_hash into v_id, v_hash
     from public.expenses e
     where e.created_by = v_me and e.client_id = p_client_id;
 
     if v_id is not null then
-      return query select v_id, false;
+      return query select v_id, false, v_hash;
       return;
     end if;
   end if;
 
-  insert into public.expenses as e (group_id, created_by, description, value_amout, category, img_url, client_id)
-  values (p_group_id, v_me, p_description, p_amount, p_category, p_img_url, p_client_id)
+  insert into public.expenses as e (group_id, created_by, description, value_amout, category, img_url, client_id, request_hash)
+  values (p_group_id, v_me, p_description, p_amount, p_category, p_img_url, p_client_id, p_request_hash)
   on conflict (created_by, client_id) where client_id is not null do nothing
   returning e.id into v_id;
 
   if v_id is null then
     -- Another request with the same client_id got there first.
-    select e.id into v_id
+    select e.id, e.request_hash into v_id, v_hash
     from public.expenses e
     where e.created_by = v_me and e.client_id = p_client_id;
 
@@ -137,7 +148,7 @@ begin
       raise exception 'This client_id has already been used' using errcode = '23505';
     end if;
 
-    return query select v_id, false;
+    return query select v_id, false, v_hash;
     return;
   end if;
 
@@ -149,9 +160,9 @@ begin
   select v_id, s.user_id, s.amount
   from jsonb_to_recordset(p_splits) as s (user_id bigint, amount numeric);
 
-  return query select v_id, true;
+  return query select v_id, true, p_request_hash;
 end;
 $$;
 
-revoke execute on function public.create_expense(bigint, text, numeric, bigint, jsonb, text, text, uuid) from public, anon;
-grant execute on function public.create_expense(bigint, text, numeric, bigint, jsonb, text, text, uuid) to authenticated;
+revoke execute on function public.create_expense(bigint, text, numeric, bigint, jsonb, text, text, uuid, text) from public, anon;
+grant execute on function public.create_expense(bigint, text, numeric, bigint, jsonb, text, text, uuid, text) to authenticated;

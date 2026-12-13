@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, StyleSheet, View } from 'react-native';
 
 import { AmountField } from '@/components/amount-field';
 import { Avatar } from '@/components/avatar';
@@ -22,6 +22,7 @@ import { balanceWithYou } from '@/features/groups/model';
 import { type Cents, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
 import { invalidateBalances } from '@/features/query/invalidate';
+import { type SaveAttempt, createSaveAttempt, isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
 import { useCreateSettlement, useSettleFriend, useSettleFriends } from '@/features/settlements/hooks';
 import {
   SETTLEMENT_NOTE_MAX_LENGTH,
@@ -161,13 +162,17 @@ function SettleUpFlow({ candidates, groupId, groupName, empty }: SettleUpFlowPro
   // other person): leave the form, whose balance is out of date, and say so.
   const [alreadySettled, setAlreadySettled] = useState<{ id: number; message: string } | null>(null);
   const open = candidates.filter((candidate) => candidate.id !== alreadySettled?.id);
+  // One payment per sheet, also when another person is chosen: if a request without an answer did
+  // arrive, the API says so instead of recording a second one.
+  const [attempt] = useState(() => createSaveAttempt(randomUUID));
 
   if (picked) {
     const person = open.find((candidate) => candidate.id === picked.id) ?? picked;
     return (
       <SettleForm
-        // Another person starts a new form (and a new clientId).
+        // Another person starts a new form.
         key={person.id}
+        attempt={attempt}
         person={person}
         groupId={groupId}
         groupName={groupName}
@@ -233,6 +238,7 @@ function PersonPicker({
 }
 
 interface SettleFormProps {
+  attempt: SaveAttempt;
   person: SettleCandidate;
   groupId: number | null;
   groupName: string | null;
@@ -240,7 +246,7 @@ interface SettleFormProps {
   onAlreadySettled: (message: string) => void;
 }
 
-function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettled }: SettleFormProps) {
+function SettleForm({ attempt, person, groupId, groupName, onChangePerson, onAlreadySettled }: SettleFormProps) {
   const router = useRouter();
   const client = useQueryClient();
   const online = useIsOnline();
@@ -251,9 +257,6 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
   const [amount, setAmount] = useState<Cents | null>(max);
   const [note, setNote] = useState('');
   const [showErrors, setShowErrors] = useState(false);
-  // One id per payment: resent unchanged when saving is retried, so a request that did get
-  // through isn't recorded twice.
-  const [clientId, setClientId] = useState(() => randomUUID());
 
   const problem = settlementAmountProblem(amount, person.balance);
   // Too much is said right away; a missing amount only once they try to save.
@@ -269,21 +272,43 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
       AccessibilityInfo.announceForAccessibility(amountProblemMessage(problem ?? 'missing', person.balance, format));
       return;
     }
-    create.mutate(buildCreateSettlementRequest({ personId: person.id, amount, groupId, note, clientId }), {
+    const request = { personId: person.id, amount, groupId, note, clientId: attempt.clientId() };
+    create.mutate(buildCreateSettlementRequest(request), {
       onSuccess: () => {
         AccessibilityInfo.announceForAccessibility('Payment recorded');
         router.back();
       },
       onError: (error) => {
-        if (!isApiError(error)) return;
-        // The id belongs to a request this account can't see anymore: the next try needs a new one.
-        if (error.code === 'client_id_conflict') setClientId(randomUUID());
-        if (error.code === 'already_settled') {
+        if (mayBeSaved(error)) attempt.unconfirmed(`Your payment with ${person.name}`);
+        if (isSavedDifferently(error)) askAboutRecordedPayment();
+        if (isApiError(error) && error.code === 'already_settled') {
           void invalidateBalances(client);
           onAlreadySettled(errorMessage(error));
         }
       },
     });
+  }
+
+  /**
+   * An earlier try was recorded after all, without what was changed since. The amount isn't named: the
+   * API records at most what was owed. A second payment can't go beyond what's still owed either.
+   */
+  function askAboutRecordedPayment() {
+    Alert.alert(
+      'Already recorded',
+      `${attempt.savedVersion() ?? 'An earlier version of this payment'} was already recorded, without your latest changes. If you record this one too, both payments count.`,
+      [
+        { text: 'Keep only the recorded one', style: 'cancel', onPress: () => router.back() },
+        {
+          text: 'Record this one too',
+          onPress: () => {
+            attempt.startOver();
+            save();
+          },
+        },
+      ],
+      { cancelable: false },
+    );
   }
 
   return (
@@ -320,9 +345,10 @@ function SettleForm({ person, groupId, groupName, onChangePerson, onAlreadySettl
         testID="settle-note"
       />
 
-      {create.error ? (
+      {create.error && !isSavedDifferently(create.error) ? (
         <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite" testID="settle-error">
           {errorMessage(create.error)}
+          {mayBeSaved(create.error) ? " It won't be recorded twice." : null}
         </Text>
       ) : null}
       <Button

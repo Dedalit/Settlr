@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/features/api/api';
 import { fetchFriend, fetchFriends, queryKeys } from '@/features/api/endpoints';
 import { invalidateBalances } from '@/features/query/invalidate';
+import { isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
 
 import { candidateFromFriendDetail, candidatesFromFriends } from './model';
 
@@ -43,6 +44,10 @@ export function useCreateSettlement() {
     // Not awaited: the sheet closes right away and the screens behind it refetch.
     onSuccess: () => {
       void invalidateBalances(client);
+    },
+    // It may have been recorded after all: then the balances show it.
+    onError: (error) => {
+      if (mayBeSaved(error) || isSavedDifferently(error)) void invalidateBalances(client);
     },
   });
 }

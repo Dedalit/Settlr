@@ -218,8 +218,10 @@ export interface CreateExpenseRequest {
   category?: ExpenseCategory | (string & {});
   imgUrl?: string;
   /**
-   * Optional UUID made once per user action and resent on every retry: a request whose clientId
-   * this person already used returns the first expense instead of creating another one.
+   * Optional UUID made once per user action and resent on every retry: the same request with a
+   * clientId this person already used returns the first expense instead of creating another one.
+   * A changed request with that clientId gets 409 `client_id_conflict`: the first version was saved,
+   * this one wasn't (send it with a new clientId to save it too).
    */
   clientId?: string;
 }

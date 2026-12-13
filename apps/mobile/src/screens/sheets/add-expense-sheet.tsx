@@ -17,7 +17,7 @@ import { EmptyState, QueryFallback } from '@/components/states';
 import { Text } from '@/components/text';
 import { TextField } from '@/components/text-field';
 import { useMe } from '@/features/account/use-me';
-import { errorMessage, isApiError } from '@/features/api/errors';
+import { errorMessage } from '@/features/api/errors';
 import { CATEGORIES } from '@/features/expenses/categories';
 import { useCreateExpense } from '@/features/expenses/hooks';
 import {
@@ -39,6 +39,7 @@ import { useFriend, useFriends } from '@/features/friends/hooks';
 import { useGroup, useGroups } from '@/features/groups/hooks';
 import { type Cents, formatAmountForInput, parseAmount, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
+import { type SaveAttempt, createSaveAttempt, isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
 import {
   EMPTY_DRAFT,
   type ExpenseDraft,
@@ -93,6 +94,9 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
   const [draft, setDraft] = useState<ExpenseDraft>(EMPTY_DRAFT);
   const [receipt, setReceipt] = useState<ReceiptPrefill | null>(null);
   const [amountVersion, setAmountVersion] = useState(0);
+  // One expense per sheet, also when it moves to another group or gets another receipt: if a save
+  // without an answer did arrive, the API says so instead of saving a second one.
+  const [attempt] = useState(() => createSaveAttempt(randomUUID));
 
   function changeTarget() {
     setPicked(null);
@@ -156,6 +160,7 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
   }
 
   const form: ExpenseFormProps = {
+    attempt,
     draft,
     onDraftChange: (change) => setDraft((current) => ({ ...current, ...change })),
     amountVersion,
@@ -185,7 +190,7 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
         {target === null ? (
           <TargetPicker onPick={setPicked} />
         ) : target.kind === 'group' ? (
-          // A different group or friend starts a new form (and a new clientId).
+          // A different group or friend starts a new form.
           <GroupExpenseForm key={`group-${target.id}`} groupId={target.id} {...form} />
         ) : (
           <FriendExpenseForm key={`friend-${target.id}`} friendId={target.id} {...form} />
@@ -260,6 +265,7 @@ function TargetPicker({ onPick }: { onPick: (pick: Pick) => void }) {
 }
 
 interface ExpenseFormProps {
+  attempt: SaveAttempt;
   draft: ExpenseDraft;
   onDraftChange: (change: Partial<ExpenseDraft>) => void;
   /** Changes when a receipt changes the amount, so the amount field knows to show the new value. */
@@ -296,6 +302,7 @@ function parsedValues<T>(ids: readonly number[], texts: Texts, parse: (text: str
 
 function ExpenseForm({
   target,
+  attempt,
   draft: { description, total, category },
   onDraftChange,
   amountVersion,
@@ -317,9 +324,6 @@ function ExpenseForm({
   const [amountTexts, setAmountTexts] = useState<Texts>({});
   const [percentTexts, setPercentTexts] = useState<Texts>({});
   const [showErrors, setShowErrors] = useState(false);
-  // One id per expense: resent unchanged when saving is retried, so a request that did get
-  // through isn't saved twice.
-  const [clientId, setClientId] = useState(() => randomUUID());
 
   const payer = payerId ?? me?.id ?? null;
   const participantIds = selected === null ? memberIds : memberIds.filter((id) => selected.includes(id));
@@ -344,6 +348,7 @@ function ExpenseForm({
       AccessibilityInfo.announceForAccessibility("The expense can't be saved yet. Check the highlighted fields.");
       return;
     }
+    const version = `“${description.trim()}” for ${format(total)}`;
     create.mutate(
       buildCreateExpenseRequest({
         description,
@@ -352,7 +357,7 @@ function ExpenseForm({
         ...targetParams(target),
         shares: split.shares,
         category,
-        clientId,
+        clientId: attempt.clientId(),
       }),
       {
         onSuccess: () => {
@@ -360,10 +365,29 @@ function ExpenseForm({
           router.back();
         },
         onError: (error) => {
-          // The id belongs to a request this account can't see anymore: the next try needs a new one.
-          if (isApiError(error) && error.code === 'client_id_conflict') setClientId(randomUUID());
+          if (mayBeSaved(error)) attempt.unconfirmed(version);
+          if (isSavedDifferently(error)) askAboutSavedVersion();
         },
       },
+    );
+  }
+
+  /** An earlier try was saved after all, without what was changed since. */
+  function askAboutSavedVersion() {
+    Alert.alert(
+      'Already saved',
+      `${attempt.savedVersion() ?? 'An earlier version of this expense'} was already saved, without your latest changes. If you save this version too, both expenses count.`,
+      [
+        { text: 'Keep only the saved one', style: 'cancel', onPress: () => router.back() },
+        {
+          text: 'Save this one too',
+          onPress: () => {
+            attempt.startOver();
+            save();
+          },
+        },
+      ],
+      { cancelable: false },
     );
   }
 
@@ -480,9 +504,10 @@ function ExpenseForm({
         </Text>
       </View>
 
-      {create.error ? (
+      {create.error && !isSavedDifferently(create.error) ? (
         <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite" testID="expense-error">
           {errorMessage(create.error)}
+          {mayBeSaved(create.error) ? " It won't be added twice." : null}
         </Text>
       ) : null}
       <Button
