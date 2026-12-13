@@ -1,9 +1,9 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
 import {
-  getCurrentUserId,
+  displayName,
+  getApiSession,
   isGroupMember,
   getGroupMemberIds,
   findDirectGroup,
@@ -11,10 +11,10 @@ import {
   logActivity,
 } from "@/lib/database";
 
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const POST: APIRoute = async ({ request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   let body: any;
   try {
@@ -54,12 +54,12 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       return new Response(JSON.stringify({ success: false, message: "Invalid friend" }), { status: 400 });
     }
     if (!Number.isFinite(groupId)) {
-      groupId = await findDirectGroup(supabase, me, friendId);
-      if (!groupId) {
-        const { data: friendRow } = await supabase.from("users").select("full_name, username, email").eq("id", friendId).single();
-        const friendName = friendRow
-          ? friendRow.full_name || friendRow.username || (friendRow.email ? friendRow.email.split("@")[0] : "Friend")
-          : "Friend";
+      const directGroupId = await findDirectGroup(supabase, me, friendId);
+      if (directGroupId) {
+        groupId = directGroupId;
+      } else {
+        const { data: friendRow } = await supabase.from("users").select("full_name, username").eq("id", friendId).single();
+        const friendName = displayName(friendRow, "Friend");
         const myName = await getUserName(supabase, me);
         const { data: newGroup } = await supabase
           .from("groups")

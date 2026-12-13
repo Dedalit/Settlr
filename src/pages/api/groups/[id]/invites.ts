@@ -1,14 +1,13 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId, isGroupMember, getUsersByIds } from "@/lib/database";
+import { getApiSession, isGroupMember, getUsersByIds } from "@/lib/database";
 
 // Pending invites for a specific group (used by the invite modal to exclude already-invited users)
-export const GET: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ params, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
@@ -41,10 +40,10 @@ export const GET: APIRoute = async ({ params, request, cookies }) => {
   return new Response(JSON.stringify({ invites }));
 };
 
-export const POST: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const POST: APIRoute = async ({ params, request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {

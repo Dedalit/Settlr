@@ -39,7 +39,8 @@ export function AccountModal({ open, onClose, user, onSave }: AccountModalProps)
         if (!mounted) return
         const u = data?.user
         if (!u) return
-        setName(u.full_name || user.name)
+        // Don't overwrite a name the user started editing while this was loading.
+        setName((current) => (current === user.name ? u.full_name || user.name : current))
         setUsername(u.username || "")
         setEmail(u.email || user.email)
       })

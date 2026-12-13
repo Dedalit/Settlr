@@ -47,9 +47,9 @@ No lint, typecheck, or test commands exist. `pnpm build` is the only verificatio
 - **React 19** — `.tsx` islands hydrated with `client:load`; `.astro` files are server-only
 - **Tailwind CSS v4** — via `@tailwindcss/vite` plugin (not PostCSS); gradients use v4 syntax `bg-linear-to-*` (NOT v3's `bg-gradient-to-*`)
 - **shadcn/ui** — built on **Base UI** (not Radix); components in `src/components/ui/`
-- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax)
+- **Supabase SSR** — `@supabase/ssr` with cookie-based sessions (HttpOnly, SameSite=Lax, Secure on https; set in `src/lib/supabase.ts`)
 - **pnpm** — package manager; a stale `package-lock.json` exists, ignore it
-- **Node >= 22.12.0** required
+- **Node >= 22.23.4** required
 
 ## Path alias
 
@@ -90,7 +90,7 @@ Pages: `index.astro`, `404.astro`, `auth/{signin,signup,forgot-password,update-p
 Every `src/pages/dashboard/*.astro` follows the same shape (frontmatter → islands):
 
 ```astro
-const userData = await getServerUser({ request: Astro.request, cookies: Astro.cookies });
+const userData = await getServerUser(Astro.locals);
 if (!userData) return Astro.redirect('/auth/signin');
 <Layout>
   <DashboardLayout client:load user={userData}>
@@ -99,7 +99,7 @@ if (!userData) return Astro.redirect('/auth/signin');
 </Layout>
 ```
 
-The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). CAUTION: these page components currently render **hardcoded mock data**; only `nav-user.tsx` talks to Supabase so far.
+The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). Page components load their data from `/api/*` after hydration; no React island talks to Supabase directly. Recharts lives only in `dashboard-chart.tsx`, which `dashboard.tsx` loads with `React.lazy` — don't import `recharts` statically from a page component.
 
 ## Appearance & theming
 
@@ -117,7 +117,7 @@ Centralized in `src/middleware.ts` (runs in the Cloudflare Workers runtime):
 1. Public routes bypass check: `/`, `/about`, `/auth/*`, `/api/auth/*`, static assets (note: `/about` is in the public list but no such page exists yet)
 2. All other routes require a valid Supabase session via `supabase.auth.getUser()`
 3. Unauthenticated → redirect to `/auth/signin?redirect=<path>`
-4. Authenticated `user` attached to `context.locals.user`; responses get `Cache-Control: no-store`
+4. Verified `user` and the request's Supabase client attached to `context.locals.user` / `context.locals.supabase` (typed in `src/env.d.ts`, unset on public routes); responses get `Cache-Control: no-store`
 
 Two auth paths coexist (redundant):
 - **Astro Actions** (`src/actions/index.ts`) — `signUp`, `signIn`, `signOut`
@@ -128,13 +128,13 @@ Password reset flow: `forgot-password` (enter email) → API sends link → `upd
 
 ## Supabase clients & data layer
 
-`src/lib/supabase.ts` exports two clients:
-- `createClient({ request, cookies })` — server-side `@supabase/ssr` client for middleware, page frontmatter, API routes. `cookies` = `context.cookies` in middleware, `Astro.cookies` in pages/API routes.
-- `createBrowserSupabaseClient()` — client-side for React islands (used by `nav-user.tsx`).
+`src/lib/supabase.ts` exports `createClient({ request, cookies })` — the server-side `@supabase/ssr` client for middleware, Astro Actions, and the public `auth/*` pages and `api/auth/*` routes. Everything behind the middleware reuses its client through `locals` instead of creating another: dashboard pages via `getServerUser(Astro.locals)`, API handlers via `getApiSession(locals)` from `src/lib/database.ts`, which returns `{ supabase, user, me }` (`me` = numeric `users.id`) or `null` → respond 401. Don't call `auth.getUser()` again in a protected handler. There is no browser client: keep the Supabase SDK out of React islands and go through `/api/*`.
 
-`src/lib/user.ts` — `getServerUser({ request, cookies })` resolves the session user to `{ name, email, avatar }` (or `null`); `formatServerUser(raw)` for already-fetched users.
+`src/lib/user.ts` — `getServerUser(Astro.locals)` reads the profile of the user middleware already verified and returns `{ name, email, avatar }` (or `null`).
 
-`src/lib/database.ts` — DB helpers (`createExpenseTransaction`, `getRecentActivities`, `getUserGroups`). These reveal the actual table schema: `expenses` (note the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`.
+`src/lib/database.ts` — DB helpers for the API handlers. Table notes: `expenses` (the column is `value_amout`, misspelled in the DB), `paid_by`, `expense_split`, `group_members`, `groups`, `settlements`.
+
+**Balances and totals come from Postgres functions** (`get_friend_balances`, `get_group_balances`, `get_group_summaries`, `get_balance_totals`, `get_spending_summary`), called through the typed wrappers in `database.ts`. Don't add up money from downloaded rows: the API returns at most 1,000 rows per query, so totals would silently be wrong. The wrappers throw on failure so an error becomes a 500 instead of a zero balance. The functions are `security invoker`, so RLS applies, and only `authenticated` may call them.
 
 ## Components
 
@@ -150,6 +150,12 @@ Layout notes: `DashboardLayout` renders the collapsible sidebar with `NavUser` i
 ## Supabase local dev
 
 `supabase/config.toml` — ports 54321–54324. Run `supabase start`. Auth email confirmations disabled locally; emails go to Inbucket at `http://127.0.0.1:54324`. Config references `./seed.sql` but that file doesn't exist yet.
+
+`supabase/migrations/` — starts with the December 2026 changes; earlier migrations and the original tables exist only in the hosted project, so `supabase start` doesn't recreate the full schema. There is one hosted project and no staging branch: migrations go straight to production. Apply a migration before deploying code that needs it.
+
+`supabase/pending/` — migrations that must wait for a deploy. `users.email` and `users.phone` are empty (the originals are in `auth.users`); `hide_user_contact_details.sql` also removes the signed-in role's access to both columns. Apply it once the code that stopped reading those columns is live, then move it to `supabase/migrations/`.
+
+**Access rules**: anyone with an account can call the Supabase API directly, so checks in the API handlers are not enough; RLS and grants have to enforce them too. A policy can't compare a row with its old values, so also limit which columns can be updated (see `friendships` and `group_invites`, where only `status` can change). Settlements must match a real balance (`can_record_settlement()`) and can't be edited or deleted; only members can write to a group's activity; group creators can only add themselves and accepted friends; leaving a group is logged by a trigger, not by the API. Never select or filter on `users.email` / `users.phone`: use the verified auth user for the signed-in person, `displayName()` for names, and `find_user_id_by_email()` for search.
 
 ## Known quirks
 

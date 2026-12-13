@@ -1,25 +1,22 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
 import {
-  getCurrentUserId,
+  getApiSession,
   isGroupMember,
   getGroupMemberIds,
   getUsersByIds,
   fetchGroupExpenses,
   fetchGroupSettlements,
-  computeUserGroupBalance,
-  computeGroupBalances,
-  computePairwiseFromData,
+  getGroupBalances,
+  getGroupSummaries,
   logActivity,
-  getUserName,
 } from "@/lib/database";
 
-export const GET: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const GET: APIRoute = async ({ params, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
@@ -30,21 +27,24 @@ export const GET: APIRoute = async ({ params, request, cookies }) => {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const { data: groupRow } = await supabase
-    .from("groups")
-    .select("id, group_name, image_url, type, created_at, created_by")
-    .eq("id", groupId)
-    .single();
-  if (!groupRow) {
+  const [{ data: groupRow }, memberIds, expenses, settlementList, groupBalances, [summary]] = await Promise.all([
+    supabase
+      .from("groups")
+      .select("id, group_name, image_url, type, created_at, created_by")
+      .eq("id", groupId)
+      .single(),
+    getGroupMemberIds(supabase, groupId),
+    fetchGroupExpenses(supabase, groupId),
+    fetchGroupSettlements(supabase, groupId),
+    getGroupBalances(supabase, groupId),
+    getGroupSummaries(supabase, groupId),
+  ]);
+  if (!groupRow || !summary) {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const memberIds = await getGroupMemberIds(supabase, groupId);
   const users = await getUsersByIds(supabase, memberIds);
-  const balances = await computeGroupBalances(supabase, groupId);
-
-  const expenses = await fetchGroupExpenses(supabase, groupId);
-  const settlementList = await fetchGroupSettlements(supabase, groupId);
+  const balances = new Map(groupBalances.map((b) => [b.user_id, b]));
 
   const members = memberIds.map((id) => {
     const u = users.get(id);
@@ -52,14 +52,13 @@ export const GET: APIRoute = async ({ params, request, cookies }) => {
       id,
       name: u?.name ?? "User",
       avatar: u?.avatar ?? null,
-      balance: balances.get(id) ?? 0,
-      balanceWithYou: id === me ? 0 : computePairwiseFromData(expenses, settlementList, me, id),
+      balance: balances.get(id)?.balance ?? 0,
+      balanceWithYou: id === me ? 0 : balances.get(id)?.balance_with_you ?? 0,
     };
   });
 
-  let totalSpent = 0;
-  const expenseList = expenses.map((e) => {    const amount = Number(e.value_amout) || 0;
-    totalSpent = Math.round((totalSpent + amount) * 100) / 100;
+  const expenseList = expenses.map((e) => {
+    const amount = Number(e.value_amout) || 0;
     const payer = (e.paid_by ?? [])[0];
     const payerUser = payer ? users.get(payer.user_id) : undefined;
     const splits = (e.expense_split ?? []).map((s) => ({
@@ -104,8 +103,8 @@ export const GET: APIRoute = async ({ params, request, cookies }) => {
         created_at: groupRow.created_at,
         created_by: groupRow.created_by,
         memberCount: memberIds.length,
-        totalSpent,
-        balance: balances.get(me) ?? 0,
+        totalSpent: summary.total_spent,
+        balance: summary.balance,
       },
       members,
       expenses: expenseList,
@@ -114,10 +113,10 @@ export const GET: APIRoute = async ({ params, request, cookies }) => {
   );
 };
 
-export const PATCH: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const PATCH: APIRoute = async ({ params, request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
@@ -154,10 +153,10 @@ export const PATCH: APIRoute = async ({ params, request, cookies }) => {
   return new Response(JSON.stringify({ success: true }));
 };
 
-export const DELETE: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const DELETE: APIRoute = async ({ params, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
@@ -167,7 +166,11 @@ export const DELETE: APIRoute = async ({ params, request, cookies }) => {
     return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
   }
 
-  const balance = await computeUserGroupBalance(supabase, me, groupId);
+  const [summary] = await getGroupSummaries(supabase, groupId);
+  if (!summary) {
+    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+  }
+  const { balance } = summary;
   if (Math.abs(balance) > 0.01) {
     return new Response(
       JSON.stringify({
@@ -187,8 +190,7 @@ export const DELETE: APIRoute = async ({ params, request, cookies }) => {
     return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
   }
 
-  const myName = await getUserName(supabase, me);
-  await logActivity(supabase, me, "member_removed", groupId, { name: myName });
-
+  // The database logs the departure (trigger group_members_log_departure): after leaving, the user is
+  // no longer allowed to write to this group's activity.
   return new Response(JSON.stringify({ success: true }));
 };

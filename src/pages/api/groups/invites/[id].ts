@@ -1,13 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId, logActivity } from "@/lib/database";
+import { getApiSession, logActivity } from "@/lib/database";
 
-export const PATCH: APIRoute = async ({ params, request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const PATCH: APIRoute = async ({ params, request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   const inviteId = Number(params.id);
   if (!Number.isFinite(inviteId)) {

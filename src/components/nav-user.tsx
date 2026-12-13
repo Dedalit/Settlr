@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Avatar,
   AvatarFallback,
@@ -22,81 +22,14 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { ChevronsUpDownIcon, Settings, BadgeCheckIcon, LogOutIcon } from "lucide-react"
-import { createBrowserSupabaseClient } from "@/lib/supabase"
 import { AccountModal } from "@/components/modals/account-modal"
 import { SettingsModal } from "@/components/modals/settings-modal"
 
 export function NavUser({ user: initialUser }: { user?: { name: string; email: string; avatar: string } } = {}) {
   const { isMobile } = useSidebar()
-  const [userData, setUserData] = useState<{ name: string; email: string; avatar: string } | null>(initialUser || null)
-  const [loading, setLoading] = useState(!initialUser)
+  const [user, setUser] = useState(initialUser ?? { name: 'User', email: '', avatar: '/avatars/shadcn.jpg' })
   const [accountOpen, setAccountOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-
-  useEffect(() => {
-    let mounted = true
-    const supabase = createBrowserSupabaseClient()
-
-    async function loadUser() {
-      // Prefer session-based retrieval if available
-      const sessionResp = await supabase.auth.getSession()
-      const clientUser = sessionResp.data?.session?.user ?? (await supabase.auth.getUser()).data?.user
-      if (!mounted) return
-      if (!clientUser) {
-        setUserData(initialUser || { name: 'User', email: '', avatar: '/avatars/shadcn.jpg' })
-        setLoading(false)
-        return
-      }
-
-      // Fetch authoritative full name + avatar from the DB
-      let dbName: string | null = null
-      let dbAvatar: string | null = null
-      const { data: dbRow } = await supabase
-        .from('users')
-        .select('full_name, avatar_url')
-        .eq('auth_id', clientUser.id)
-        .single()
-      if (dbRow) {
-        dbName = dbRow.full_name || null
-        dbAvatar = dbRow.avatar_url || null
-      }
-      if (!mounted) return
-
-      const username = clientUser.user_metadata?.username
-      const firstName = clientUser.user_metadata?.first_name || ''
-      const lastName = clientUser.user_metadata?.last_name || ''
-      const fullName = `${firstName} ${lastName}`.trim()
-      const email = clientUser.email || ''
-      const usernameFromEmail = email.split('@')[0]
-
-      const displayName =
-        dbName ||
-        username ||
-        (fullName ? fullName : null) ||
-        clientUser.user_metadata?.full_name ||
-        clientUser.user_metadata?.name ||
-        initialUser?.name ||
-        (usernameFromEmail ? usernameFromEmail.charAt(0).toUpperCase() + usernameFromEmail.slice(1) : 'User')
-
-      const data = {
-        name: displayName,
-        email,
-        avatar:
-          dbAvatar ||
-          clientUser.user_metadata?.avatar_url ||
-          initialUser?.avatar ||
-          '/avatars/shadcn.jpg',
-      }
-
-      setUserData(data)
-      setLoading(false)
-    }
-
-    loadUser()
-    return () => { mounted = false }
-  }, [initialUser])
-
-  const user = userData ?? { name: 'User', email: '', avatar: '/avatars/shadcn.jpg' }
 
   return (
     <>
@@ -162,7 +95,7 @@ export function NavUser({ user: initialUser }: { user?: { name: string; email: s
       open={accountOpen}
       onClose={() => setAccountOpen(false)}
       user={user}
-      onSave={(updated) => setUserData({ ...user, ...updated })}
+      onSave={(updated) => setUser((current) => ({ ...current, ...updated }))}
     />
     <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>

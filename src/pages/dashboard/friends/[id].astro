@@ -10,7 +10,7 @@ if (!rawId) {
 }
 const id: string = String(rawId);
 
-const userData = await getServerUser({ request: Astro.request, cookies: Astro.cookies });
+const userData = await getServerUser(Astro.locals);
 if (!userData) return Astro.redirect('/auth/signin');
 ---
 

@@ -1,13 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { createClient } from "@/lib/supabase";
-import { getCurrentUserId, isGroupMember, computePairwiseBalance, getUserName, logActivity } from "@/lib/database";
+import { getApiSession, isGroupMember, getFriendBalances, getUserName, logActivity } from "@/lib/database";
 
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const supabase = createClient({ request, cookies });
-  const me = await getCurrentUserId(supabase);
-  if (!me) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+export const POST: APIRoute = async ({ request, locals }) => {
+  const session = await getApiSession(locals);
+  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  const { supabase, me } = session;
 
   let body: any;
   try {
@@ -30,7 +29,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     return new Response(JSON.stringify({ success: false, message: "You are not a member of this group" }), { status: 403 });
   }
 
-  const pairwise = await computePairwiseBalance(supabase, me, otherId, groupId);
+  // An id that isn't a whole number matches nobody, and Postgres would reject it with an error.
+  const balances = Number.isSafeInteger(otherId)
+    ? await getFriendBalances(supabase, { friendId: otherId, groupId: groupId ?? undefined })
+    : [];
+  const pairwise = balances[0]?.balance ?? 0;
   if (Math.abs(pairwise) < 0.01) {
     return new Response(JSON.stringify({ success: false, message: "You're already settled up with this person." }), { status: 400 });
   }

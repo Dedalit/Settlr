@@ -12,7 +12,6 @@ interface FriendData {
   id: number
   name: string
   avatar: string
-  email: string
   username?: string
   balance: number
 }
@@ -167,11 +166,11 @@ export function FriendDetail({ id }: { id: string }) {
             </Avatar>
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-2xl font-black text-foreground uppercase">{friend.name}</h1>
-              <div className="flex flex-wrap items-center gap-4 mt-2">
-                <span className="text-xs text-muted-foreground">
-                  {friend.username ? `@${friend.username}` : friend.email}
-                </span>
-              </div>
+              {friend.username && (
+                <div className="flex flex-wrap items-center gap-4 mt-2">
+                  <span className="text-xs text-muted-foreground">@{friend.username}</span>
+                </div>
+              )}
             </div>
             <div className="ml-auto hidden sm:ml-0 lg:block">
               <InlineActions actions={actions} />

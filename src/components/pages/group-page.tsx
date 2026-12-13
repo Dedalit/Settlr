@@ -7,7 +7,6 @@ import { CardActionsMenu } from "@/components/card-actions-menu"
 import { AddExpenseModal } from "@/components/modals/add-expense-modal"
 import { SettlUpModal } from "@/components/modals/settl-up-modal"
 import { InviteMemberModal } from "@/components/modals/invite-member-modal"
-import { createBrowserSupabaseClient } from "@/lib/supabase"
 import { Users, ArrowUpRight, ArrowDownRight, Receipt, Calendar, CheckCircle2, Clock, HandCoins, Pencil, ImageIcon, UserPlus } from "lucide-react"
 
 interface GroupMember {
@@ -15,7 +14,7 @@ interface GroupMember {
   name: string
   avatar: string | null
   balance: number
-  balanceWithYou?: number
+  balanceWithYou: number
 }
 
 interface ExpenseSplit {
@@ -88,7 +87,6 @@ export function GroupDetail({ id }: { id: string }) {
   const [data, setData] = React.useState<GroupDetailData | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [meId, setMeId] = React.useState<number | null>(null)
   const [expenseOpen, setExpenseOpen] = React.useState(false)
   const [settlOpen, setSettlOpen] = React.useState(false)
   const [inviteOpen, setInviteOpen] = React.useState(false)
@@ -111,25 +109,6 @@ export function GroupDetail({ id }: { id: string }) {
   React.useEffect(() => {
     load()
   }, [load])
-
-  React.useEffect(() => {
-    let mounted = true
-    const resolve = async () => {
-      try {
-        const supabase = createBrowserSupabaseClient()
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user || !mounted) return
-        const { data: rows } = await supabase.from("users").select("id").eq("auth_id", user.id).single()
-        if (rows && mounted) setMeId(rows.id)
-      } catch {
-        // ignore
-      }
-    }
-    resolve()
-    return () => {
-      mounted = false
-    }
-  }, [])
 
   const handleRename = async () => {
     if (!data) return
@@ -158,8 +137,8 @@ export function GroupDetail({ id }: { id: string }) {
 
   const settlTargets = data
     ? data.members
-        .filter((m) => m.id !== meId && (m.balanceWithYou ?? m.balance) !== 0)
-        .map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined, amount: Math.abs(m.balanceWithYou ?? m.balance) }))
+        .filter((m) => m.balanceWithYou !== 0)
+        .map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined, amount: Math.abs(m.balanceWithYou) }))
     : []
 
   const history = React.useMemo(() => {

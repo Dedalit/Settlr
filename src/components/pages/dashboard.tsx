@@ -4,23 +4,20 @@ import * as React from "react"
 import { PageHeader } from "@/components/dashboard-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  Pie,
-  PieChart,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts"
 import { ArrowUpRight, ArrowDownRight, Receipt as ReceiptIcon, CheckCircle2, Clock, LoaderCircle, AlertCircle, RefreshCw } from "lucide-react"
+import type { DashboardChartProps, DashboardSeries } from "./dashboard-chart"
+
+const DashboardChart = React.lazy(() =>
+  import("./dashboard-chart").catch(() => ({
+    default: () => <ChartMessage>Chart unavailable.</ChartMessage>,
+  })),
+)
 
 const PIE_COLORS = ["#6366F1", "#0EA5E9", "#F59E0B", "#10B981"]
+
+function categoryColor(index: number) {
+  return PIE_COLORS[index % PIE_COLORS.length]
+}
 
 interface DashboardStats {
   totalBalance: number
@@ -29,11 +26,8 @@ interface DashboardStats {
   pendingSettls: number
 }
 
-interface DashboardData {
+interface DashboardData extends DashboardSeries {
   stats: DashboardStats
-  weeklySpending: { name: string; amount: number }[]
-  categorySpending: { name: string; value: number }[]
-  monthlyOverview: { name: string; total: number; settled: number }[]
   recentActivity: { name: string; description: string; time: string; kind: string }[]
 }
 
@@ -124,21 +118,7 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">Your share this week</CardDescription>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={220}>
-                  <AreaChart data={data.weeklySpending}>
-                    <defs>
-                      <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#6366F1" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#6366F1" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={11} />
-                    <YAxis stroke="var(--muted-foreground)" fontSize={11} />
-                    <Tooltip contentStyle={{ backgroundColor: "var(--popover)", border: "1px solid var(--border)", borderRadius: "12px", color: "var(--popover-foreground)", fontSize: 12 }} />
-                    <Area type="monotone" dataKey="amount" stroke="#6366F1" strokeWidth={2} fill="url(#colorAmount)" />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <ChartSlot kind="weekly" data={data.weeklySpending} />
               </CardContent>
             </Card>
 
@@ -148,20 +128,11 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">This month breakdown</CardDescription>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={220}>
-                  <PieChart>
-                    <Pie data={data.categorySpending} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={4} dataKey="value">
-                      {data.categorySpending.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip contentStyle={{ backgroundColor: "var(--popover)", border: "1px solid var(--border)", borderRadius: "12px", color: "var(--popover-foreground)", fontSize: 12 }} formatter={(value: number) => fmt(value)} />
-                  </PieChart>
-                </ResponsiveContainer>
+                <ChartSlot kind="category" data={data.categorySpending} color={categoryColor} formatAmount={fmt} />
                 <div className="flex flex-wrap gap-3 justify-center mt-2">
                   {data.categorySpending.map((item, i) => (
                     <div key={item.name} className="flex items-center gap-1.5">
-                      <div className="size-2 rounded-full" style={{ backgroundColor: PIE_COLORS[i % PIE_COLORS.length] }} />
+                      <div className="size-2 rounded-full" style={{ backgroundColor: categoryColor(i) }} />
                       <span className="text-xs text-muted-foreground">{item.name}</span>
                     </div>
                   ))}
@@ -177,16 +148,7 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">Total vs settled expenses</CardDescription>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={240}>
-                  <BarChart data={data.monthlyOverview} barGap={4}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={11} />
-                    <YAxis stroke="var(--muted-foreground)" fontSize={11} />
-                    <Tooltip contentStyle={{ backgroundColor: "var(--popover)", border: "1px solid var(--border)", borderRadius: "12px", color: "var(--popover-foreground)", fontSize: 12 }} />
-                    <Bar dataKey="total" fill="#6366F1" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="settled" fill="#818CF8" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ChartSlot kind="monthly" data={data.monthlyOverview} />
               </CardContent>
             </Card>
 
@@ -206,6 +168,22 @@ export function Dashboard() {
       ) : null}
     </>
   )
+}
+
+function ChartSlot(props: DashboardChartProps) {
+  return (
+    <div style={{ height: props.kind === "monthly" ? 240 : 220 }}>
+      {props.data.length > 0 && (
+        <React.Suspense fallback={<ChartMessage>Loading chart…</ChartMessage>}>
+          <DashboardChart {...props} />
+        </React.Suspense>
+      )}
+    </div>
+  )
+}
+
+function ChartMessage({ children }: { children: string }) {
+  return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{children}</div>
 }
 
 function InfoCard({ title, value, description, icon, trend }: { title: string; value: string; description: string; icon: React.ReactNode; trend: { value: string; up: boolean } }) {

@@ -13,7 +13,6 @@ interface Friend {
   id: string
   name: string
   avatar: string
-  email?: string
   balance: number
   settls: number
   lastActive: string
@@ -25,7 +24,6 @@ interface FriendRequest {
   name: string
   username?: string
   avatar: string
-  email?: string
 }
 
 function timeAgo(iso: string) {

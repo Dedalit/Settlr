@@ -4,7 +4,7 @@
   "compatibility_date": "2026-08-21",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "PUBLIC_SUPABASE_URL": "https://supabase.co",
+    "PUBLIC_SUPABASE_URL": "https://vwlwidbcbkpveusdnfmh.supabase.co",
     "PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_wLNHhrB8Qsgu9luxq2xdUQ_tbz_wqCA"
   }
 }
