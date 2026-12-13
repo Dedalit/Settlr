@@ -63,9 +63,6 @@ env:
     timeout: 15000
 - assertVisible: "Email, ${output.email}"
 - assertVisible: "Username, Not set"
-- assertVisible: Privacy policy
-- assertVisible: Support
-- assertVisible: "Version, .*"
 - takeScreenshot: account-sheet
 
 # Rename.
@@ -88,6 +85,12 @@ env:
       text: ${output.name}
     timeout: 15000
 - assertVisible: "Name, ${output.name}"
+# Further down. (Not scrolled back up: on iPad that swipe closes a sheet that is already at its top.)
+- scrollUntilVisible:
+    element: "Version, .*"
+    direction: DOWN
+- assertVisible: Privacy policy
+- assertVisible: Support
 # After a restart the name still comes from the server (the sign-in token still has the old one).
 - stopApp
 - launchApp

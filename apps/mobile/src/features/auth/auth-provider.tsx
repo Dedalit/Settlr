@@ -7,6 +7,7 @@ import { queryClient } from '@/features/query/query-client';
 import { balanceWidget } from '@/features/widget/balance-widget';
 
 import { clearEncryptedStorage } from './encrypted-storage';
+import { endLocalSession } from './end-session';
 import { supabase } from './supabase';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';
@@ -91,13 +92,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // While the API still knows who this is: this device stops getting their notifications.
       await deviceNotifications.signOut();
       await queryClient.cancelQueries();
-      // Local scope: signs out this device only, not the user's other devices or the web.
-      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      await endLocalSession(supabase.auth);
       // Clean up even if the server couldn't be reached (offline sign-out).
       await clearEncryptedStorage().catch(() => undefined);
       queryClient.clear();
       setRecoveryPending(false);
-      if (error) setSession(null);
+      setSession(null);
     };
 
     return {

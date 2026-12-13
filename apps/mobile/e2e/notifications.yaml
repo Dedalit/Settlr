@@ -142,6 +142,8 @@ appId: com.dedalit.settlr
       id: account-sign-out
     direction: DOWN
     centerElement: true
+# A tap while the list still scrolls does nothing.
+- waitForAnimationToEnd
 - tapOn:
     id: account-sign-out
 - tapOn:

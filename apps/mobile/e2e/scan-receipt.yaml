@@ -67,10 +67,13 @@ appId: com.dedalit.settlr
     id: expense-description
 - eraseText: 20
 - inputText: ${output.description}
+# Into the middle: on iPad the keyboard is open and covers the bottom of the form.
 - scrollUntilVisible:
     element:
       id: expense-save
     direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd
 - tapOn:
     id: expense-save
 - extendedWaitUntil:
