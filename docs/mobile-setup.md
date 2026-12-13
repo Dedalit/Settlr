@@ -66,6 +66,8 @@ You need to be the Account Holder or an Admin of the paid team.
    - Description: `Settlr shared data`
    - Identifier: `group.com.dedalit.settlr`
 
+   **Done on 2026-12-13**, also attached to the App IDs `com.dedalit.settlr` and `com.dedalit.settlr.ExpoWidgetsTarget`, which Xcode registered.
+
    Click **Continue**, then **Register**. EAS could create the group itself, but only with a browser-style Apple login, so registering it by hand is more reliable.
 3. **Let EAS create the App ID, certificates and the push (APNs) key. Don't create them by hand.** When the developer runs the first iOS build, EAS CLI asks for an Apple login in the terminal:
    - Type your Apple ID, password and 2FA code into that terminal yourself, never into chat.

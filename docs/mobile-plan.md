@@ -43,6 +43,25 @@ Home (stats, three charts with one cross-platform library + text summaries, rece
 - Receipt scanning: system document scanner (VisionKit / ML Kit), consent screen naming Anthropic before the first scan, photo-picker fallback, prefilled expense form, warning if not in euros.
 - Widget: iOS (small, medium; Liquid Glass accented; private amounts); refreshed when the app opens and after changes, "updated X ago". Android widget after Expo SDK 59 brings tap-to-open.
 
+## Status (2026-12-13)
+Milestones 1 to 4 are built on the branch `mobile`. Tests: 67 API checks, 528 app unit tests, and 14 Maestro flows on both an iPhone and an iPad simulator. The app was also tried on a real iPhone against the local test backend, with a camera scan and the widget.
+
+Before the code goes live: merge the website work (`dev`), apply `supabase/drafts/` in the order given in `AGENTS.md`, then deploy. The accounts and keys in `docs/mobile-setup.md` are needed for push notifications, reading real receipts and Android.
+
+Not checked yet:
+- Android: only the JavaScript bundle has been built. The first EAS build will be the first native compile.
+- Real push delivery, and that pushes stop after signing out offline.
+- Reading real receipts (the local backend fakes the answer).
+- VoiceOver and TalkBack by ear.
+- Widget: tinted and clear modes, a device in another language, clearing after account deletion or an expired session.
+- Notifications: the Account row after "Don't Allow", and the question at the largest text size and in dark mode.
+- Receipts: camera access denied, cancelling during a slow upload.
+- The app icon and the notification icon are still Expo's template.
+
+Known limits:
+- Someone can leave a group when their total there is 0 but they still owe one member and are owed by another. The others keep seeing those balances.
+- The widget only updates when Settlr is opened or used, not when somebody else adds an expense.
+
 ## Milestone 5: hardening and release
 Accessibility (VoiceOver/TalkBack labels on amounts, largest text sizes, no colour-only meaning, contrast in dark mode) · Android release-build test (R8) · privacy labels / Data safety, encryption declaration, age rating, iPad screenshots · demo account with seeded data for reviewers · manual device checks (push, widget, scanner) · App Store and Play submission.
 
