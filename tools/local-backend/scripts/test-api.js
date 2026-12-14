@@ -1,4 +1,4 @@
-// pnpm test:api: end-to-end checks of the API (auth, push, idempotency, settling up, receipts, cron,
+// pnpm test:api: end-to-end checks of the API (auth, push, idempotency, settling up, cron,
 // account deletion) against the built Worker, run here in its own Miniflare on a free port, and the running
 // Postgres + PostgREST of this copy (`pnpm start`).
 //
@@ -6,7 +6,9 @@
 // data again at the end, unless SETTLR_KEEP_TEST_DATA=1 (to look at what the tests left behind).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { PASSWORD, ports, urls } from "./lib/config.js";
+import fs from "node:fs";
+import path from "node:path";
+import { PASSWORD, REPO_DIR, ports, urls } from "./lib/config.js";
 import { connect, pool } from "./lib/db.js";
 import { signToken as token, uid } from "./lib/jwt.js";
 import { postgres, postgrest } from "./lib/processes.js";
@@ -122,10 +124,11 @@ try {
     assert.equal((await api("GET", "/api/auth/signout")).status, 405);
     assert.equal((await api("POST", "/api/auth/signout", { headers: { Origin: origin } })).status, 303);
   });
-  await check("public pages render", async () => {
+  await check("public pages: shown when finished, hidden while they have [PLACEHOLDERS]", async () => {
     for (const p of ["/privacy", "/support", "/delete-account"]) {
+      const draft = /= '\[[A-Z ]+\]'/.test(fs.readFileSync(path.join(REPO_DIR, `src/pages${p}.astro`), "utf8"));
       const r = await api("GET", p);
-      assert.equal(r.status, 200, p);
+      assert.equal(r.status === 200, !draft, `${p} ${r.status}`);
     }
   });
 
@@ -983,42 +986,16 @@ try {
     assert.match(d.json.monthlyOverview.map((m) => m.name).join(), /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(,|$)/);
   });
 
-  // ---------- receipts ----------
-  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 1)]);
-  const upload = (buf, type = "image/jpeg", user = 2) => {
-    const f = new FormData();
-    f.append("image", new Blob([buf], { type }), "r.jpg");
-    return api("POST", "/api/receipts/scan", { user, form: f });
-  };
-  await check("receipt scan returns a validated prefill", async () => {
-    const r = await upload(jpeg);
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(r.json.receipt.total, 42.5);
-    assert.equal(r.json.receipt.category, "food");
-    const sent = state.anthropic.at(-1);
-    assert.equal(sent.model, "claude-haiku-5-5");
-    assert.ok(!sent.tools);
-  });
-  await check("receipt: wrong type → 400, not counted", async () => {
-    const n0 = await q(`select coalesce(sum(scans),0)::int n from receipt_scan_usage`);
-    const r = await upload(Buffer.from("GIF89a......"), "image/gif");
-    assert.equal(r.status, 400);
-    assert.equal((await q(`select coalesce(sum(scans),0)::int n from receipt_scan_usage`))[0].n, n0[0].n);
-  });
-  await check("receipt: 6th scan in a minute → 429 rate_limited", async () => {
-    let last;
-    for (let i = 0; i < 6; i++) last = await upload(jpeg, "image/jpeg", 3);
-    assert.equal(last.status, 429);
-    assert.equal(last.json.code, "rate_limited");
-  });
-  await check("receipt: daily quota", async () => {
-    await q(
-      `insert into receipt_scan_usage(auth_user_id, day, scans) values ($1, (now() at time zone 'utc')::date, 30) on conflict (auth_user_id, day) do update set scans=30`,
-      [uid(4)],
-    );
-    const r = await upload(jpeg, "image/jpeg", 4);
-    assert.equal(r.status, 429);
-    assert.equal(r.json.code, "quota_exceeded");
+  // ---------- unknown routes ----------
+  // Receipts are read on the phone; the endpoint that read them on the server is gone.
+  await check("receipt scanning is gone: 404 JSON", async () => {
+    const form = new FormData();
+    form.append("image", new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xe0])], { type: "image/jpeg" }), "r.jpg");
+    const r = await api("POST", "/api/receipts/scan", { user: 2, form });
+    assert.equal(r.status, 404);
+    assert.match(r.type, /json/);
+    assert.equal(r.json.success, false);
+    assert.equal(r.json.code, "not_found");
   });
 
   // ---------- cron sweeper ----------

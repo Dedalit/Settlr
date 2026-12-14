@@ -11,7 +11,7 @@ These are the steps for Milestone 0 of [`mobile-plan.md`](./mobile-plan.md) that
   - into EAS (the expo.dev Credentials page or `eas credentials`),
   - into the Worker with `pnpm dlx wrangler secret put <NAME>`,
   - straight into the provider's dashboard (for example, the SMTP password goes into Supabase).
-- These are secret: the Expo access token, the Firebase service-account JSON, the Supabase `sb_secret_…` key, the Anthropic API key, the Resend API key, and any Apple `.p8` key, certificate or Play service-account JSON.
+- These are secret: the Expo access token, the Firebase service-account JSON, the Supabase `sb_secret_…` key, the Resend API key, and any Apple `.p8` key, certificate or Play service-account JSON.
 - These are safe to send back: IDs, slugs, names, URLs, setting values and `google-services.json`.
 - After uploading a downloaded key file, delete it from Downloads and empty the bin.
 
@@ -166,7 +166,7 @@ Recommendation: **personal**, unless you already have a company with a D-U-N-S n
      - Encrypted in transit: **Yes**.
      - Account creation: **email and password**.
      - Users can request data deletion: **Yes**.
-   - Every data type in the table is **Collected**, **not Shared**, and **required**. Supabase, Cloudflare, Expo, Anthropic and the Apple/Google push services act as service providers, and data passed to service providers doesn't count as sharing.
+   - Every data type in the table is **Collected**, **not Shared**, and **required**. Supabase, Cloudflare, Expo and the Apple/Google push services act as service providers, and data passed to service providers doesn't count as sharing.
 
    | Data type (Play's names) | What it is in Settlr | Purpose |
    |---|---|---|
@@ -175,9 +175,10 @@ Recommendation: **personal**, unless you already have a company with a D-U-N-S n
    | Personal info → User IDs | Account ID | App functionality, Account management |
    | Financial info → Other financial info | Expenses, balances and settlements you enter (Play's examples include debts) | App functionality |
    | App activity → Other user-generated content | Expense descriptions, group names | App functionality |
-   | Photos and videos → Photos | Receipt photos. Tick **processed ephemerally**: they're sent to the Worker and Anthropic to be read, then not stored | App functionality |
    | Device or other IDs | Push notification token | App functionality |
    | App info and performance → Crash logs, Diagnostics | **Only if** crash reporting ships (the developer will say) | App functionality, Analytics |
+
+   Don't declare **Photos and videos**: receipts are read on the phone and the photos never leave it, so none are collected.
 
 10. **Data deletion URL:** enter `https://<domain>/delete-account`; the developer builds this page in Milestone 1. Google's rules for the page:
     - it loads without errors,
@@ -295,28 +296,14 @@ Each secret lives only in Cloudflare's encrypted secret store for the `settlr` W
 
 | Name | What it's for | Where to create or revoke it |
 |---|---|---|
-| `SUPABASE_SECRET_KEY` | Server-only jobs with no signed-in user, such as the scheduled push sender. It bypasses Row Level Security, so it's the most sensitive of the three. | Supabase → [Project Settings → API Keys](https://supabase.com/dashboard/project/_/settings/api-keys/) → **Secret keys → New secret key**, named `cloudflare_worker` (a new `sb_secret_…` key you can revoke). Leave the legacy keys alone. |
-| `ANTHROPIC_API_KEY` | Receipt scanning with Claude. | Claude Console; see the steps below. |
+| `SUPABASE_SECRET_KEY` | Server-only jobs with no signed-in user, such as the scheduled push sender. It bypasses Row Level Security, so it's the more sensitive of the two. | Supabase → [Project Settings → API Keys](https://supabase.com/dashboard/project/_/settings/api-keys/) → **Secret keys → New secret key**, named `cloudflare_worker` (a new `sb_secret_…` key you can revoke). Leave the legacy keys alone. |
 | `EXPO_ACCESS_TOKEN` | Sending pushes now that enhanced push security is on. | expo.dev; see section 1. |
 
-**Anthropic key with a spend limit** ([Claude Console](https://platform.claude.com)):
-
-1. Go to **Settings → [Workspaces](https://platform.claude.com/settings/workspaces) → Create workspace** and name it `settlr`.
-2. Go to [Spend limits](https://platform.claude.com/spending/spend-limits). Under **Workspace limits**, pick `settlr`, click **Set limit** and enter a monthly amount (for example US$20). Check the organisation's monthly limit on the same page. When the limit is reached, scanning stops until the next month or until you raise it.
-3. Create a [service account](https://platform.claude.com/keys/service-accounts) named `settlr-worker` and add it to the `settlr` workspace. A service-account key suits unattended servers.
-4. On [API keys](https://platform.claude.com/keys/api-keys), click **Create key**:
-   - Linked account: `settlr-worker`
-   - Workspace: `settlr`
-   - Name: `cloudflare-worker`
-
-   Copy the key.
-
-**Store the three secrets.** Run these in the repo folder (where `wrangler.jsonc` is). Paste each value at the "Enter a secret value" prompt:
+**Store the two secrets.** Run these in the repo folder (where `wrangler.jsonc` is). Paste each value at the "Enter a secret value" prompt:
 
 ```sh
 pnpm dlx wrangler login
 pnpm dlx wrangler secret put SUPABASE_SECRET_KEY
-pnpm dlx wrangler secret put ANTHROPIC_API_KEY
 pnpm dlx wrangler secret put EXPO_ACCESS_TOKEN
 pnpm dlx wrangler secret list
 ```
@@ -326,12 +313,11 @@ pnpm dlx wrangler secret list
 - `secret list` shows names only.
 - You can also do this in the dashboard: **Workers & Pages → settlr → Settings → Variables and Secrets → Add → type Secret → Deploy**.
 
-**Send back:** the output of `wrangler secret list` (names only), the Anthropic workspace name, and the monthly limit you set.
+**Send back:** the output of `wrangler secret list` (names only).
 
 Docs:
 - [Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 - [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
-- Anthropic: [spend limits](https://platform.claude.com/docs/en/api/rate-limits#spend-limits), [workspaces and their limits](https://platform.claude.com/docs/en/manage-claude/workspaces) and [API key types](https://platform.claude.com/docs/en/manage-claude/api-keys)
 
 ---
 
@@ -407,6 +393,6 @@ No secret values go in this list. For the secrets, only confirm that they're set
 | 11 | Final HTML of the "Confirm sign up" and "Reset password" templates; OTP expiry and length | 5b |
 | 12 | JWT expiry, refresh-token rotation and reuse interval, signing key type | 5c |
 | 13 | Supabase plan; leaked-password protection on or off | 5d |
-| 14 | `wrangler secret list` output (names only); Anthropic workspace and monthly limit | 6 |
+| 14 | `wrangler secret list` output (names only) | 6 |
 | 15 | Domain, attached hostname(s), `workers.dev` status, Supabase URLs updated, `support@` and `privacy@` working | 7 |
 | 16 | Publisher name, contact email, country, effective date (plus address and trader status if they apply) | 8 |

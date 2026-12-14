@@ -3,7 +3,7 @@
 // Every error body is { success: false, code, message }. `message` is for people (the web shows it
 // as is); `code` is for programs (the app branches on it) and never changes once released, so add
 // new codes rather than renaming old ones. The list below is mirrored by ApiErrorCode in
-// src/lib/api-types.ts. Receipt scanning has its own codes (ReceiptScanErrorCode in src/lib/receipts.ts).
+// src/lib/api-types.ts.
 export type ApiErrorCode =
   // 400: the body isn't JSON
   | "invalid_json"

@@ -51,13 +51,12 @@ export const paths = {
 };
 
 /** Drafts that depend on each other, in the order AGENTS.md gives. Any other draft runs after these. */
-export const DRAFT_ORDER = ["push.sql", "expenses_atomic.sql", "receipt_quota.sql", "account_deletion.sql", "settle_friend.sql"];
+export const DRAFT_ORDER = ["push.sql", "expenses_atomic.sql", "account_deletion.sql", "settle_friend.sql"];
 
 /** Placeholder secrets for the local Worker. They only unlock the fakes below, nothing real. */
 export const WORKER_SECRETS = {
   SUPABASE_SECRET_KEY: "sb_secret_local",
   EXPO_ACCESS_TOKEN: "expo-local",
-  ANTHROPIC_API_KEY: "sk-local",
 };
 
 /** Password of every seeded account, and the code every emailed one-time code is. */

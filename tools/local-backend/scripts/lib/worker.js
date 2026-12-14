@@ -3,7 +3,6 @@
 // `outbound` below, never to the internet:
 //   Supabase (/auth/v1, /rest/v1 on any host)  -> the local stand-in (supabase.js)
 //   Expo push (exp.host)                        -> recorded and answered "ok"; nothing is delivered
-//   Anthropic (api.anthropic.com)               -> a fixed receipt ("Trattoria Roma", 42.50 EUR)
 //   anything else                               -> 502, and logged
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -20,26 +19,6 @@ function loadMiniflare() {
     throw new Error("wrangler isn't installed at the repository root. Run `pnpm install` in the repository root first.");
   }
   return createRequire(wrangler)("miniflare");
-}
-
-function fakeReceipt() {
-  const receipt = {
-    readable: true,
-    description: "Trattoria Roma",
-    total: 42.5,
-    currency: "EUR",
-    date: new Date().toISOString().slice(0, 10),
-    category: "food",
-  };
-  return {
-    id: "msg_local",
-    type: "message",
-    role: "assistant",
-    model: "claude-haiku-5-5",
-    stop_reason: "end_turn",
-    content: [{ type: "text", text: JSON.stringify(receipt) }],
-    usage: { input_tokens: 1, output_tokens: 1 },
-  };
 }
 
 /**
@@ -59,7 +38,7 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
   const config = JSON.parse(fs.readFileSync(path.join(server, "wrangler.json"), "utf8"));
 
   /** What the Worker sent out, for tests. */
-  const state = { calls: [], expo: [], anthropic: [], unexpected: [] };
+  const state = { calls: [], expo: [], unexpected: [] };
 
   async function answer(request, url) {
     if (url.host === "exp.host") {
@@ -68,11 +47,6 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
       state.expo.push({ headers: Object.fromEntries(request.headers), body: messages });
       for (const m of messages) log(`push to ${m.to}: ${m.title ?? ""} | ${m.body ?? ""}`);
       return Response.json({ data: messages.map(() => ({ status: "ok", id: crypto.randomUUID() })) });
-    }
-    if (url.host === "api.anthropic.com") {
-      state.anthropic.push(await request.json());
-      log("receipt scan answered with the fixed local receipt");
-      return Response.json(fakeReceipt());
     }
     if (url.pathname.startsWith("/auth/v1") || url.pathname.startsWith("/rest/v1")) return supabase(request);
     state.unexpected.push(`${request.method} ${request.url}`);
@@ -91,9 +65,6 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
   const files = fs
     .readdirSync(server, { recursive: true })
     .filter((f) => /\.m?js$/.test(f) && f !== "entry.mjs");
-  const ratelimits = Object.fromEntries(
-    (config.ratelimits ?? []).map((r) => [r.name, { namespace_id: r.namespace_id, simple: r.simple }]),
-  );
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       name: config.name ?? "settlr",
@@ -102,7 +73,6 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
       compatibilityDate: config.compatibility_date,
       compatibilityFlags: config.compatibility_flags ?? [],
       bindings: { ...(config.vars ?? {}), ...WORKER_SECRETS },
-      ratelimits,
       assets: {
         binding: config.assets?.binding ?? "ASSETS",
         directory: path.resolve(server, config.assets?.directory ?? "../client"),

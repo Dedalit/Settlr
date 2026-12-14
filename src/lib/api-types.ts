@@ -12,7 +12,7 @@
 /**
  * Error codes the API sends in `code`. Mirrors ApiErrorCode in src/lib/http.ts (meanings are
  * there). Codes never change once released; new ones are added. Clients must cope with codes
- * they don't know yet. Receipt scanning has its own codes (src/lib/receipts.ts).
+ * they don't know yet.
  */
 export type ApiErrorCode =
   | "invalid_json"
@@ -70,8 +70,8 @@ export type NotificationType =
   | "expense_added";
 
 /**
- * Expense categories. Mirrors RECEIPT_CATEGORIES in src/lib/receipts.ts (receipt scanning returns
- * one of these). Older expenses can have other values, `""` or null, so read `category` as a string.
+ * Expense categories: this list is the source, and the app offers exactly these. The API stores any
+ * text, and older expenses can have other values, `""` or null, so read `category` as a string.
  */
 export type ExpenseCategory =
   | "food"

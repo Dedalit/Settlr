@@ -1,9 +1,13 @@
 ---
 import FallingReceipts from '@/components/FallingReceipts.astro'
 import Layout from '@/layouts/Layout.astro'
+import { isUnfinished } from '@/lib/draft-page'
 
 // DRAFT. Replace the [BRACKETED] placeholder before publishing.
 const CONTACT_EMAIL = '[CONTACT EMAIL]'
+
+// Until then the live site hides the page (like one that doesn't exist); `pnpm dev` shows the draft.
+if (isUnfinished(CONTACT_EMAIL)) return Astro.rewrite('/404')
 
 const contactHref = CONTACT_EMAIL.includes('@') ? `mailto:${CONTACT_EMAIL}` : undefined
 ---

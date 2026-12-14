@@ -1,10 +1,14 @@
 ---
 import FallingReceipts from '@/components/FallingReceipts.astro'
 import Layout from '@/layouts/Layout.astro'
+import { isUnfinished } from '@/lib/draft-page'
 
 // DRAFT. Replace the [BRACKETED] placeholders before publishing. Google Play links to this page.
 const CONTACT_EMAIL = '[CONTACT EMAIL]'
 const BACKUP_RETENTION = '[BACKUP RETENTION PERIOD]'
+
+// Until then the live site hides the page (like one that doesn't exist); `pnpm dev` shows the draft.
+if (isUnfinished(CONTACT_EMAIL, BACKUP_RETENTION)) return Astro.rewrite('/404')
 
 const contactHref = CONTACT_EMAIL.includes('@')
   ? `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Delete my Settlr account')}`
@@ -62,7 +66,7 @@ const contactHref = CONTACT_EMAIL.includes('@')
             failures.
           </li>
         </ul>
-        <p>Receipt photos are never stored, so there are none to delete.</p>
+        <p>Receipt photos are read on your own device and never sent to us, so there are none to delete.</p>
 
         <h2>Can&apos;t sign in?</h2>
         <p>

@@ -27,14 +27,14 @@ cd tools/local-backend
 pnpm bootstrap   # installs dependencies, downloads PostgREST, creates signing keys
 pnpm db:reset    # new database: schema, migrations, drafts, demo data
 pnpm start       # starts everything in the background
-pnpm test:api    # 67 end-to-end API checks
+pnpm test:api    # 64 end-to-end API checks
 pnpm stop
 ```
 
 | Command | What it does |
 |---|---|
 | `pnpm bootstrap` | `pnpm install` here; PostgREST for this machine from its GitHub release (checked against a pinned SHA-256; on macOS re-linked to the bundled libpq and signed ad hoc) into `bin/`; an ES256 key pair into `keys/`. Safe to run again. (Not `setup`: `pnpm setup` is a pnpm command.) |
-| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then the drafts (`push`, `expenses_atomic`, `receipt_quota`, `account_deletion`, `settle_friend`, then any others by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
+| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then the drafts (`push`, `expenses_atomic`, `account_deletion`, `settle_friend`, then any others by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
 | `pnpm db:seed` | Loads the demo data again (keeps the schema). Needs Postgres running. |
 | `pnpm start` / `pnpm stop` | Start or stop all four processes. `start` checks the ports first. |
 | `pnpm status` | What's running, and where the data and logs are. |
@@ -117,17 +117,15 @@ is `Password123!` again and the app has to sign in again.
 key acts as `service_role`; a publishable key on its own is an anonymous request.
 
 **Worker** (`scripts/lib/worker.js`): the real build, with placeholder secrets (`sb_secret_local`,
-`expo-local`, `sk-local`), the receipt-scan rate limiter (5 per minute), and its cron every 5 minutes.
-Its outgoing requests are answered locally:
+`expo-local`) and its cron every 5 minutes. Its outgoing requests are answered locally:
 
 | Request | Answer |
 |---|---|
 | Supabase `/auth/v1`, `/rest/v1` | the stand-in above |
 | Expo push (`exp.host`) | "ok"; nothing is delivered, `backend.log` shows each message |
-| Anthropic (`api.anthropic.com`) | always the same receipt: "Trattoria Roma", 42.50 EUR, food, today |
 | anything else | blocked (502) and logged |
 
-Not emulated: Storage (avatars, receipts), Realtime, Edge Functions.
+Not emulated: Storage (avatars), Realtime, Edge Functions.
 
 ## Keeping it in step with production
 
@@ -152,7 +150,7 @@ scripts/
   lib/config.js   ports, paths, fixed local values
   lib/processes.js  starting/stopping Postgres, PostgREST and serve.js
   lib/supabase.js   fake Auth + REST forwarding
-  lib/worker.js     Miniflare and the fakes for Expo and Anthropic
+  lib/worker.js     Miniflare and the fake for Expo
   lib/jwt.js        keys and tokens
   lib/seed.js       random and demo data
   lib/db.js         Postgres connections
