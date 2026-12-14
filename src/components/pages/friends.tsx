@@ -11,6 +11,8 @@ import { Users, ArrowUpRight, ArrowDownRight, UserPlus, Trash2, Check, Loader2 }
 
 interface Friend {
   id: string
+  // The friendship to delete when removing this friend.
+  friendship_id: number
   name: string
   avatar: string
   balance: number
@@ -75,7 +77,7 @@ export function Friends() {
 
   const handleDelete = async (friend: Friend) => {
     try {
-      const res = await fetch(`/api/friendships/${friend.id}`, { method: "DELETE" })
+      const res = await fetch(`/api/friendships/${friend.friendship_id}`, { method: "DELETE" })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.success) {
         setFriends((prev) => prev.filter((f) => f.id !== friend.id))

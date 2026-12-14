@@ -1,16 +1,17 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, fetchUserExpenses, getFriendBalances } from "@/lib/database";
+import { displayName, getApiSession, fetchUserExpenses, getFriendBalances, getUserName } from "@/lib/database";
+import { json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const friendId = Number(params.id);
   if (!Number.isFinite(friendId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid friend" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid friend");
   }
 
   const { data: friendship } = await supabase
@@ -21,7 +22,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
     .maybeSingle();
 
   if (!friendship) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const { data: friendRow } = await supabase
@@ -30,17 +31,20 @@ export const GET: APIRoute = async ({ params, locals }) => {
     .eq("id", friendId)
     .single();
   if (!friendRow) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
-  const [{ groupNames, expenses }, { data: settlements }, [friendBalance]] = await Promise.all([
+  const [{ groupNames, expenses }, { data: settlements }, [friendBalance], myName] = await Promise.all([
     fetchUserExpenses(supabase, me),
     supabase
       .from("settlements")
       .select("id, created_at, group_id, payer_id, payee_id, amount")
       .or(`and(payer_id.eq.${me},payee_id.eq.${friendId}),and(payer_id.eq.${friendId},payee_id.eq.${me})`)
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      // settlements of one payment have the same created_at
+      .order("id"),
     getFriendBalances(supabase, { friendId }),
+    getUserName(supabase, me),
   ]);
 
   const friend = {
@@ -48,6 +52,8 @@ export const GET: APIRoute = async ({ params, locals }) => {
     name: displayName(friendRow),
     avatar: friendRow.avatar_url,
     username: friendRow.username,
+    // Removing the friend deletes this friendship (DELETE /api/friendships/:friendship_id).
+    friendship_id: friendship.id,
     balance: friendBalance?.balance ?? 0,
   };
 
@@ -63,6 +69,8 @@ export const GET: APIRoute = async ({ params, locals }) => {
     const paidBy = (e.paid_by ?? [])[0];
     const splits = e.expense_split ?? [];
     const group = groupNames.get(e.group_id) ?? "";
+    const total = Number(e.value_amout) || 0;
+    const category = e.category ?? null;
 
     if (paidBy?.user_id === me) {
       const theirShare = splits.find((s) => s.user_id === friendId);
@@ -75,6 +83,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
         amount: share,
         date: e.created_at,
         direction: "you-paid",
+        payerId: me,
+        total,
+        category,
       });
     } else if (paidBy?.user_id === friendId) {
       const myShare = splits.find((s) => s.user_id === me);
@@ -87,6 +98,9 @@ export const GET: APIRoute = async ({ params, locals }) => {
         amount: share,
         date: e.created_at,
         direction: "you-owe",
+        payerId: friendId,
+        total,
+        category,
       });
     }
   }
@@ -100,10 +114,14 @@ export const GET: APIRoute = async ({ params, locals }) => {
       amount: Number(s.amount) || 0,
       date: s.created_at,
       direction: "settled",
+      payerId: s.payer_id,
+      total: null,
+      category: null,
     });
   }
 
   transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  return new Response(JSON.stringify({ friend, transactions }));
+  // The caller, so a new expense with this friend can include them.
+  return json({ friend, me: { id: me, name: myName }, transactions });
 };

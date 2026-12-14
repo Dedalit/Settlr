@@ -3,6 +3,9 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
+/* The mobile app lives in this repo but isn't part of the website. */
+@source not "../../apps";
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

@@ -1,6 +1,13 @@
 ---
 import '@/styles/global.css'
 import DarkModeInit from '@/components/DarkModeInit.astro'
+
+interface Props {
+	title?: string
+	description?: string
+}
+
+const { title = 'Settlr', description } = Astro.props
 ---
 
 <!doctype html>
@@ -11,7 +18,8 @@ import DarkModeInit from '@/components/DarkModeInit.astro'
 		<meta name="viewport" content="width=device-width" />
 		<meta name="generator" content={Astro.generator} />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-		<title>Settlr</title>
+		<title>{title}</title>
+		{description && <meta name="description" content={description} />}
 	</head>
 	<body>
 		<slot />

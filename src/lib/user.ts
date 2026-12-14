@@ -1,3 +1,8 @@
+// Metadata values come from the access token and may be anything; only non-empty strings are used.
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
 export async function getServerUser({ user, supabase }: App.Locals) {
   if (!user || !supabase) return null
 
@@ -16,9 +21,10 @@ export async function getServerUser({ user, supabase }: App.Locals) {
     dbAvatar = profile.avatar_url || null
   }
 
-  const username = dbUsername || user.user_metadata?.username
-  const firstName = user.user_metadata?.first_name || ''
-  const lastName = user.user_metadata?.last_name || ''
+  const metadata = user.user_metadata
+  const username = dbUsername || text(metadata.username)
+  const firstName = text(metadata.first_name)
+  const lastName = text(metadata.last_name)
   const metaFullName = `${firstName} ${lastName}`.trim()
   const email = user.email || ''
   const usernameFromEmail = email.split('@')[0]
@@ -28,13 +34,13 @@ export async function getServerUser({ user, supabase }: App.Locals) {
     dbFullName ||
     username ||
     (metaFullName ? metaFullName : null) ||
-    user.user_metadata?.full_name ||
-    user.user_metadata?.name ||
+    text(metadata.full_name) ||
+    text(metadata.name) ||
     (usernameFromEmail ? usernameFromEmail.charAt(0).toUpperCase() + usernameFromEmail.slice(1) : 'User')
 
   return {
     name: displayName,
     email,
-    avatar: dbAvatar || user.user_metadata?.avatar_url || '/avatars/shadcn.jpg',
+    avatar: dbAvatar || text(metadata.avatar_url) || '/avatars/shadcn.jpg',
   }
 }

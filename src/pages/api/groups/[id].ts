@@ -12,19 +12,20 @@ import {
   getGroupSummaries,
   logActivity,
 } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid group" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid group");
   }
 
   if (!(await isGroupMember(supabase, groupId, me))) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const [{ data: groupRow }, memberIds, expenses, settlementList, groupBalances, [summary]] = await Promise.all([
@@ -40,7 +41,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
     getGroupSummaries(supabase, groupId),
   ]);
   if (!groupRow || !summary) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const users = await getUsersByIds(supabase, memberIds);
@@ -93,91 +94,87 @@ export const GET: APIRoute = async ({ params, locals }) => {
     note: s.note,
   }));
 
-  return new Response(
-    JSON.stringify({
-      group: {
-        id: groupRow.id,
-        name: groupRow.group_name,
-        image_url: groupRow.image_url,
-        type: groupRow.type,
-        created_at: groupRow.created_at,
-        created_by: groupRow.created_by,
-        memberCount: memberIds.length,
-        totalSpent: summary.total_spent,
-        balance: summary.balance,
-      },
-      members,
-      expenses: expenseList,
-      settlements,
-    })
-  );
+  return json({
+    group: {
+      id: groupRow.id,
+      name: groupRow.group_name,
+      image_url: groupRow.image_url,
+      type: groupRow.type,
+      created_at: groupRow.created_at,
+      created_by: groupRow.created_by,
+      memberCount: memberIds.length,
+      totalSpent: summary.total_spent,
+      balance: summary.balance,
+    },
+    members,
+    expenses: expenseList,
+    settlements,
+  });
 };
 
 export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid group" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid group");
   }
   if (!(await isGroupMember(supabase, groupId, me))) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   if (!name) {
-    return new Response(JSON.stringify({ success: false, message: "Group name is required" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Group name is required");
   }
 
   const { data: existing } = await supabase.from("groups").select("group_name").eq("id", groupId).single();
   if (!existing) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const { error } = await supabase.from("groups").update({ group_name: name }).eq("id", groupId);
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
   await logActivity(supabase, me, "group_renamed", groupId, { old: existing.group_name, new: name });
 
-  return new Response(JSON.stringify({ success: true }));
+  return json({ success: true });
 };
 
 export const DELETE: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const groupId = Number(params.id);
   if (!Number.isFinite(groupId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid group" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid group");
   }
   if (!(await isGroupMember(supabase, groupId, me))) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
 
   const [summary] = await getGroupSummaries(supabase, groupId);
   if (!summary) {
-    return new Response(JSON.stringify({ success: false, message: "Not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Not found");
   }
   const { balance } = summary;
   if (Math.abs(balance) > 0.01) {
-    return new Response(
-      JSON.stringify({
-        success: false,
-        message: `You still have an outstanding balance of €${Math.abs(balance).toFixed(2)} in this group. Settle up before you can leave.`,
-      }),
-      { status: 400 }
+    return jsonError(
+      400,
+      "outstanding_balance",
+      `You still have an outstanding balance of €${Math.abs(balance).toFixed(2)} in this group. Settle up before you can leave.`
     );
   }
 
@@ -187,10 +184,10 @@ export const DELETE: APIRoute = async ({ params, locals }) => {
     .eq("group_id", groupId)
     .eq("user_id", me);
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
   // The database logs the departure (trigger group_members_log_departure): after leaving, the user is
   // no longer allowed to write to this group's activity.
-  return new Response(JSON.stringify({ success: true }));
+  return json({ success: true });
 };

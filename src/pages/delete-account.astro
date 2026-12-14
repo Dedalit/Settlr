@@ -1,0 +1,91 @@
+---
+import FallingReceipts from '@/components/FallingReceipts.astro'
+import Layout from '@/layouts/Layout.astro'
+import { isUnfinished } from '@/lib/draft-page'
+
+// DRAFT. Replace the [BRACKETED] placeholders before publishing. Google Play links to this page.
+const CONTACT_EMAIL = '[CONTACT EMAIL]'
+const BACKUP_RETENTION = '[BACKUP RETENTION PERIOD]'
+
+// Until then the live site hides the page (like one that doesn't exist); `pnpm dev` shows the draft.
+if (isUnfinished(CONTACT_EMAIL, BACKUP_RETENTION)) return Astro.rewrite('/404')
+
+const contactHref = CONTACT_EMAIL.includes('@')
+  ? `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Delete my Settlr account')}`
+  : undefined
+---
+
+<Layout title="Delete your account · Settlr" description="How to delete your Settlr account and what happens to your data.">
+  <FallingReceipts>
+    <main class="relative z-30 mx-auto w-full max-w-3xl px-4 py-12 sm:px-6 sm:py-20">
+      <header class="text-center">
+        <a href="/" class="inline-block text-2xl font-black uppercase tracking-widest text-transparent bg-clip-text bg-linear-to-b from-white via-white/95 to-purple-200/80">
+          Settlr
+        </a>
+        <h1 class="mt-6 text-4xl font-black uppercase tracking-tight text-white drop-shadow-2xl sm:text-5xl">Delete your account</h1>
+        <p class="mt-3 text-sm text-purple-100/70">How to delete your Settlr account, and what happens to your data.</p>
+      </header>
+
+      <article class="mt-10 break-words rounded-3xl border border-white/20 bg-[#110B3B]/70 p-6 text-[15px] leading-relaxed text-purple-50/90 shadow-2xl backdrop-blur-xl sm:p-10 [&_a]:font-semibold [&_a]:text-white [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-10 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-white [&_h2:first-child]:mt-0 [&_li]:pl-1 [&_ol]:mt-3 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ol]:pl-5 [&_p]:mt-3 [&_strong]:text-white [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">
+        <h2>In the app</h2>
+        <ol>
+          <li>Open Settlr and go to <strong>Account</strong>.</li>
+          <li>Choose <strong>Delete account</strong>.</li>
+          <li>Sign in again when asked, to confirm it&apos;s you, and confirm.</li>
+        </ol>
+
+        <h2>On the website</h2>
+        <ol>
+          <li><a href="/auth/signin">Sign in</a> to Settlr.</li>
+          <li>Click your name at the bottom of the sidebar and choose <strong>Account</strong>.</li>
+          <li>Under <strong>Delete account</strong>, choose <strong>Delete account…</strong>, enter your password and confirm.</li>
+        </ol>
+        <p>Your account is deleted straight away and you are signed out on all your devices. This can&apos;t be undone.</p>
+        <p>
+          Before you delete it, settle up if you can: what you owe and what you are owed stay with the other people in your groups.
+        </p>
+
+        <h2>What is deleted</h2>
+        <ul>
+          <li>Your login: email address, password and phone number.</li>
+          <li>Your name, username and profile picture.</li>
+          <li>Your friendships and friend requests, group invites and notifications.</li>
+          <li>The push notification tokens of your devices.</li>
+          <li>Your name in the activity history, and in the names of groups created for just the two of you (for example &ldquo;Alex &amp; Sam&rdquo;).</li>
+        </ul>
+
+        <h2>What is kept</h2>
+        <ul>
+          <li>
+            Expenses, payments and settlements you share with other people, and your place in their groups. They are part of other
+            people&apos;s balances, so they stay, shown as &ldquo;Deleted user&rdquo; and no longer linked to you.
+          </li>
+          <li>Text that people typed themselves, such as expense descriptions, settlement notes and group names.</li>
+          <li>
+            Copies in our database backups, until those backups expire within {BACKUP_RETENTION}. Backups are only used to recover from
+            failures.
+          </li>
+        </ul>
+        <p>Receipt photos are read on your own device and never sent to us, so there are none to delete.</p>
+
+        <h2>Can&apos;t sign in?</h2>
+        <p>
+          First try <a href="/auth/forgot-password">resetting your password</a>. If that doesn&apos;t work, email
+          {' '}{contactHref ? <a href={contactHref}>{CONTACT_EMAIL}</a> : CONTACT_EMAIL} from the email address of your account and ask us
+          to delete it. We may ask you to confirm the request from that address before we delete the account, and we&apos;ll reply when
+          it is done.
+        </p>
+
+        <p>
+          More details are in our <a href="/privacy">privacy policy</a>.
+        </p>
+      </article>
+
+      <nav class="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-purple-100/80">
+        <a href="/" class="hover:text-white">Home</a>
+        <a href="/privacy" class="hover:text-white">Privacy policy</a>
+        <a href="/support" class="hover:text-white">Support</a>
+      </nav>
+    </main>
+  </FallingReceipts>
+</Layout>

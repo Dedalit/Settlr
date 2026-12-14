@@ -1,0 +1,209 @@
+---
+import FallingReceipts from '@/components/FallingReceipts.astro'
+import Layout from '@/layouts/Layout.astro'
+import { isUnfinished } from '@/lib/draft-page'
+
+// DRAFT. Replace every [BRACKETED] placeholder before publishing, and have the text reviewed.
+const PUBLISHER_NAME = '[PUBLISHER NAME]'
+const CONTACT_EMAIL = '[CONTACT EMAIL]'
+const COUNTRY = '[COUNTRY]'
+const EFFECTIVE_DATE = '[EFFECTIVE DATE]'
+const CRASH_REPORTING_PROVIDER = '[CRASH REPORTING PROVIDER]'
+const EMAIL_PROVIDER = '[EMAIL PROVIDER]'
+const BACKUP_RETENTION = '[BACKUP RETENTION PERIOD]'
+const MINIMUM_AGE = '[MINIMUM AGE]'
+
+// Until then the live site hides the page (like one that doesn't exist); `pnpm dev` shows the draft.
+if (isUnfinished(PUBLISHER_NAME, CONTACT_EMAIL, COUNTRY, EFFECTIVE_DATE, CRASH_REPORTING_PROVIDER, EMAIL_PROVIDER, BACKUP_RETENTION, MINIMUM_AGE)) return Astro.rewrite('/404')
+
+const contactHref = CONTACT_EMAIL.includes('@') ? `mailto:${CONTACT_EMAIL}` : undefined
+---
+
+<Layout title="Privacy policy · Settlr" description="How Settlr collects, uses and protects your personal data.">
+  <FallingReceipts>
+    <main class="relative z-30 mx-auto w-full max-w-3xl px-4 py-12 sm:px-6 sm:py-20">
+      <header class="text-center">
+        <a href="/" class="inline-block text-2xl font-black uppercase tracking-widest text-transparent bg-clip-text bg-linear-to-b from-white via-white/95 to-purple-200/80">
+          Settlr
+        </a>
+        <h1 class="mt-6 text-4xl font-black uppercase tracking-tight text-white drop-shadow-2xl sm:text-5xl">Privacy policy</h1>
+        <p class="mt-3 text-sm text-purple-100/70">Effective {EFFECTIVE_DATE}</p>
+      </header>
+
+      <article class="mt-10 break-words rounded-3xl border border-white/20 bg-[#110B3B]/70 p-6 text-[15px] leading-relaxed text-purple-50/90 shadow-2xl backdrop-blur-xl sm:p-10 [&_a]:font-semibold [&_a]:text-white [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-10 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-white [&_h2:first-child]:mt-0 [&_h3]:mt-6 [&_h3]:font-semibold [&_h3]:text-white [&_li]:pl-1 [&_p]:mt-3 [&_strong]:text-white [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">
+        <h2>Who we are</h2>
+        <p>
+          Settlr is a service for splitting shared expenses and settling up, available on the web and as an app for iPhone, iPad
+          and Android. It is published by {PUBLISHER_NAME}, {COUNTRY} (&ldquo;we&rdquo;), who decides how your personal data is used.
+          You can reach us at {contactHref ? <a href={contactHref}>{CONTACT_EMAIL}</a> : CONTACT_EMAIL}.
+        </p>
+        <p>
+          In short: we collect what is needed to run Settlr, we don&apos;t show ads, we don&apos;t use analytics or tracking, and we
+          don&apos;t sell your data.
+        </p>
+
+        <h2>What we collect</h2>
+        <h3>Your account</h3>
+        <ul>
+          <li>Your email address, which you use to sign in.</li>
+          <li>Your password. Our sign-in provider stores it only in scrambled (hashed) form; nobody can read it, including us.</li>
+          <li>Your full name and username, and your phone number if you give one when you sign up.</li>
+          <li>A profile picture, if your account has one.</li>
+        </ul>
+
+        <h3>What you add to Settlr</h3>
+        <ul>
+          <li>Groups: their name, type and members.</li>
+          <li>Expenses: description, amount, category, date, who paid and how it was split.</li>
+          <li>Settlements: who paid whom, the amount and an optional note.</li>
+          <li>Friend requests, friendships and group invites.</li>
+          <li>Activity history (who added, renamed, joined or left what, and when) and the notifications created from it.</li>
+        </ul>
+
+        <h3>Notifications on your phone</h3>
+        <p>
+          If you allow notifications in the app, we store a push token for each of your devices and whether it is an iOS or an
+          Android device. We use it only to send you Settlr notifications. Notifications don&apos;t show amounts on the lock screen.
+        </p>
+
+        <h3>Receipt photos</h3>
+        <p>
+          When you scan a receipt in the app, the photo is read on your phone or tablet itself, and the details are filled in for you to
+          check. <strong>The photo is never sent to us or to anyone else</strong>, and the app doesn&apos;t keep it. We only store what
+          you save in the expense.
+        </p>
+
+        <h3>Crash reports</h3>
+        <p>
+          When the app crashes, it sends a technical report (device model, system and app version, and where in the app the error
+          happened) to {CRASH_REPORTING_PROVIDER}. We use these reports only to fix bugs.
+        </p>
+
+        <h3>Technical data</h3>
+        <ul>
+          <li>
+            When you use Settlr, our hosting provider processes your IP address and details of each request to deliver the service and
+            protect it from abuse.
+          </li>
+          <li>
+            On the web, your sign-in session is kept in a cookie that only Settlr&apos;s server can read. In the app, it is stored
+            encrypted on your device.
+          </li>
+          <li>
+            On the web, preferences such as the theme and pinned friends or groups are kept in your browser and are not sent to us.
+          </li>
+        </ul>
+
+        <h2>How we use it</h2>
+        <ul>
+          <li>
+            <strong>To provide Settlr</strong>: your account, groups, balances, settlements and notifications, and the emails that
+            confirm your address or reset your password. This is necessary to provide the service you signed up for.
+          </li>
+          <li>
+            <strong>To keep Settlr secure and working</strong>: preventing abuse, limiting usage and fixing bugs. This is our
+            legitimate interest in running a safe and reliable service.
+          </li>
+          <li>
+            <strong>Push notifications</strong> are used only when you choose them. You can turn them off at any time in your device
+            settings.
+          </li>
+        </ul>
+        <p>We don&apos;t use your data for advertising and we don&apos;t make automated decisions about you.</p>
+
+        <h2>Who can see your information</h2>
+        <ul>
+          <li>
+            People in your groups see your name, username and profile picture, and the expenses, payments and settlements in those groups.
+          </li>
+          <li>Your friends see your name, username and profile picture, and the balance between you.</li>
+          <li>
+            Anyone with a Settlr account can find you by your name or username, or by typing your complete email address. Your email
+            address and phone number are never shown to other people.
+          </li>
+        </ul>
+
+        <h2>Service providers</h2>
+        <p>These companies process data for us, only to provide their part of the service:</p>
+        <ul>
+          <li><strong>Supabase</strong>: stores the database and handles sign-in.</li>
+          <li><strong>Cloudflare</strong>: hosts the website and the server the apps talk to.</li>
+          <li><strong>{EMAIL_PROVIDER}</strong>: sends the emails that confirm your address and reset your password.</li>
+          <li><strong>Expo</strong> (650 Industries): passes notifications on to Apple and Google.</li>
+          <li><strong>Apple</strong> (Apple Push Notification service) and <strong>Google</strong> (Firebase Cloud Messaging): deliver notifications to your devices.</li>
+          <li><strong>{CRASH_REPORTING_PROVIDER}</strong>: receives crash reports from the app.</li>
+        </ul>
+        <p>
+          Some of these providers process data outside your country, including in the United States. Where the law requires it, the
+          transfer is protected by safeguards such as the EU&ndash;US Data Privacy Framework or the European Commission&apos;s standard
+          contractual clauses.
+        </p>
+        <p>
+          The App Store and Google Play, where you download the app, handle your data under their own privacy policies.
+        </p>
+
+        <h2>How long we keep it</h2>
+        <p>We keep your data while you have an account. You can delete your account at any time, in the app or on the website.</p>
+        <p>When you delete your account:</p>
+        <ul>
+          <li>Your login is deleted: email address, password and phone number.</li>
+          <li>Your name, username and profile picture are removed from your profile.</li>
+          <li>Your friendships, group invites, notifications and device push tokens are deleted.</li>
+          <li>
+            Expenses, payments and settlements you share with other people, and your place in their groups, are kept, because they are
+            part of other people&apos;s balances. They are shown as &ldquo;Deleted user&rdquo; and are no longer linked to you. Your name is
+            also removed from activity entries and from the names of groups created for just the two of you.
+          </li>
+          <li>
+            Text that people typed themselves, such as expense descriptions, notes and group names, stays as it is.
+          </li>
+        </ul>
+        <p>
+          Deleted data disappears from our database backups as they expire, within {BACKUP_RETENTION}. Our providers keep technical logs
+          for a short time. See <a href="/delete-account">Delete your account</a> for the steps.
+        </p>
+
+        <h2>Your rights</h2>
+        <p>Depending on where you live, you have the right to:</p>
+        <ul>
+          <li>get a copy of your personal data, including in a portable format;</li>
+          <li>correct it (you can change your name yourself in Account);</li>
+          <li>delete it (you can delete your account yourself);</li>
+          <li>object to or restrict how we use it, and withdraw consent you have given;</li>
+          <li>complain to the data protection authority in {COUNTRY} or in the country where you live.</li>
+        </ul>
+        <p>
+          To use any of these rights, write to {contactHref ? <a href={contactHref}>{CONTACT_EMAIL}</a> : CONTACT_EMAIL} from the email
+          address of your account. We reply within one month.
+        </p>
+
+        <h2>Security</h2>
+        <p>
+          All connections are encrypted (HTTPS). Access rules in the database make sure people can only reach the groups, expenses and
+          settlements they are part of, and only change what they are allowed to. Passwords are stored only in hashed form.
+        </p>
+
+        <h2>Children</h2>
+        <p>Settlr is not meant for children. You must be at least {MINIMUM_AGE} years old to create an account.</p>
+
+        <h2>Changes to this policy</h2>
+        <p>
+          If we change this policy, we will update the date at the top. If the changes are significant, we will also tell you in the
+          app or by email before they take effect.
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          {PUBLISHER_NAME}, {COUNTRY}<br />
+          {contactHref ? <a href={contactHref}>{CONTACT_EMAIL}</a> : CONTACT_EMAIL}
+        </p>
+      </article>
+
+      <nav class="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-purple-100/80">
+        <a href="/" class="hover:text-white">Home</a>
+        <a href="/support" class="hover:text-white">Support</a>
+        <a href="/delete-account" class="hover:text-white">Delete your account</a>
+      </nav>
+    </main>
+  </FallingReceipts>
+</Layout>

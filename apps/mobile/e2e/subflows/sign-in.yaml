@@ -1,0 +1,50 @@
+# Starts the app signed out and signs in with ${EMAIL} / ${PASSWORD}, ending on Home.
+# Same steps as sign-in-and-tabs.yaml, including the "Save Password?" prompt.
+appId: com.dedalit.settlr
+---
+# NOTIFICATION_ASK=on lets the app offer notifications after an action (e2e/notifications.yaml); in
+# every other flow the question would come up in the middle of something else.
+- evalScript: "${output.notificationAsk = typeof NOTIFICATION_ASK === 'undefined' || !NOTIFICATION_ASK ? 'off' : NOTIFICATION_ASK}"
+- launchApp:
+    clearState: true
+    clearKeychain: true
+    arguments:
+      notificationAsk: ${output.notificationAsk}
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 60000
+- tapOn:
+    id: sign-in-email
+    retryTapIfNoChange: true
+- inputText: ${EMAIL}
+- tapOn:
+    id: sign-in-password
+    retryTapIfNoChange: true
+- inputText: ${PASSWORD}
+- tapOn:
+    id: sign-in-submit
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in-screen
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible:
+      id: home-screen
+    timeout: 6000
+    optional: true
+- tapOn:
+    text: Not Now
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: home-screen
+    commands:
+      - tapOn:
+          point: 41%,58%
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000

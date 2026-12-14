@@ -1,80 +1,77 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { getApiSession } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
+import { sendPushesInBackground } from "@/lib/push";
 
-async function resolveFriendship(supabase: any, me: number, rawId: string) {
-  const numeric = Number(rawId);
-  if (Number.isFinite(numeric)) {
-    const { data: byId } = await supabase
-      .from("friendships")
-      .select("id, user_id_1, user_id_2, status")
-      .eq("id", numeric)
-      .maybeSingle();
-    if (byId) return byId;
-    // The id may be the OTHER user's id (friend delete flow)
-    const { data: byUser } = await supabase
-      .from("friendships")
-      .select("id, user_id_1, user_id_2, status")
-      .or(`and(user_id_1.eq.${me},user_id_2.eq.${numeric}),and(user_id_1.eq.${numeric},user_id_2.eq.${me})`)
-      .maybeSingle();
-    if (byUser) return byUser;
-  }
-  return null;
+// The id is always a friendship id. (It used to fall back to "the friendship with the user whose id
+// this is", so a friendship id the caller couldn't see could hit a different friendship.)
+async function findFriendship(supabase: SupabaseClient, rawId: string) {
+  const id = Number(rawId);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const { data } = await supabase
+    .from("friendships")
+    .select("id, user_id_1, user_id_2, status")
+    .eq("id", id)
+    .maybeSingle();
+  return data;
 }
 
 export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const friendship = await resolveFriendship(supabase, me, params.id ?? "");
+  const friendship = await findFriendship(supabase, params.id ?? "");
   if (!friendship || friendship.user_id_2 !== me || friendship.status !== "pending") {
-    return new Response(JSON.stringify({ success: false, message: "Request not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Request not found");
   }
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   if (body?.action === "accept") {
     const { error } = await supabase.from("friendships").update({ status: "accepted" }).eq("id", friendship.id);
-    if (error) return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    if (error) return jsonError(500, "server_error", error.message);
     await supabase.rpc("create_notification", {
       recipient_id: friendship.user_id_1,
       actor_id: me,
       notif_type: "friend_request_accepted",
       notif_payload: {},
     });
-    return new Response(JSON.stringify({ success: true }));
+    sendPushesInBackground(locals);
+    return json({ success: true });
   }
 
   if (body?.action === "reject") {
     const { error } = await supabase.from("friendships").delete().eq("id", friendship.id);
-    if (error) return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
-    return new Response(JSON.stringify({ success: true }));
+    if (error) return jsonError(500, "server_error", error.message);
+    return json({ success: true });
   }
 
-  return new Response(JSON.stringify({ success: false, message: "Invalid action" }), { status: 400 });
+  return jsonError(400, "validation_failed", "Invalid action");
 };
 
 export const DELETE: APIRoute = async ({ params, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const friendship = await resolveFriendship(supabase, me, params.id ?? "");
+  const friendship = await findFriendship(supabase, params.id ?? "");
   if (!friendship || (friendship.user_id_1 !== me && friendship.user_id_2 !== me)) {
-    return new Response(JSON.stringify({ success: false, message: "Friendship not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Friendship not found");
   }
 
   const { error } = await supabase.from("friendships").delete().eq("id", friendship.id);
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
-  return new Response(JSON.stringify({ success: true }));
+  return json({ success: true });
 };

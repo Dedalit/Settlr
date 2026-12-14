@@ -2,22 +2,24 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession, logActivity } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
+import { sendPushesInBackground } from "@/lib/push";
 
 export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const inviteId = Number(params.id);
   if (!Number.isFinite(inviteId)) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid invite" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid invite");
   }
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   const { data: invite } = await supabase
@@ -27,7 +29,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
     .single();
 
   if (!invite || invite.status !== "pending" || invite.invitee_id !== me) {
-    return new Response(JSON.stringify({ success: false, message: "Invite not found" }), { status: 404 });
+    return jsonError(404, "not_found", "Invite not found");
   }
 
   if (body?.action === "accept") {
@@ -37,7 +39,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
       .from("group_members")
       .insert({ user_id: me, group_id: invite.group_id });
     if (memberError) {
-      return new Response(JSON.stringify({ success: false, message: memberError.message }), { status: 500 });
+      return jsonError(500, "server_error", memberError.message);
     }
 
     await supabase.from("group_invites").update({ status: "accepted" }).eq("id", inviteId);
@@ -48,17 +50,18 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
       notif_type: "group_invite_accepted",
       notif_payload: { group_id: invite.group_id, group_name: groupRow?.group_name ?? "" },
     });
+    sendPushesInBackground(locals);
 
-    return new Response(JSON.stringify({ success: true }));
+    return json({ success: true });
   }
 
   if (body?.action === "decline") {
     const { error } = await supabase.from("group_invites").update({ status: "declined" }).eq("id", inviteId);
     if (error) {
-      return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+      return jsonError(500, "server_error", error.message);
     }
-    return new Response(JSON.stringify({ success: true }));
+    return json({ success: true });
   }
 
-  return new Response(JSON.stringify({ success: false, message: "Invalid action" }), { status: 400 });
+  return jsonError(400, "validation_failed", "Invalid action");
 };

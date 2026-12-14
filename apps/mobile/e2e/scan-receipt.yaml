@@ -1,0 +1,91 @@
+# Scans a receipt from the "+" menu: says "Not now" to the consent first, then agrees, chooses a
+# photo, picks a group, checks the prefilled form and saves.
+#   maestro test e2e/scan-receipt.yaml -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+# The simulator needs at least one photo (new ones have a few) and has no document scanner. The
+# local backend always reads the same receipt: Trattoria Roma, €42.50, food. It allows 5 scans a
+# minute for each account.
+appId: com.dedalit.settlr
+---
+- runFlow: subflows/sign-in.yaml
+
+# The consent comes first; "Not now" goes back without choosing a photo.
+- runFlow: subflows/scan-receipt-open.yaml
+- extendedWaitUntil:
+    visible:
+      id: scan-consent
+    timeout: 10000
+- assertVisible: ".*sent to Settlr and to Anthropic, the company whose AI.*"
+- assertNotVisible:
+    id: scan-library
+- takeScreenshot: scan-consent
+- tapOn:
+    id: scan-not-now
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 10000
+
+# It wasn't agreed to, so it's asked again.
+- runFlow: subflows/scan-receipt-open.yaml
+- extendedWaitUntil:
+    visible:
+      id: scan-consent
+    timeout: 10000
+- tapOn:
+    id: scan-agree
+- extendedWaitUntil:
+    visible:
+      id: scan-library
+    timeout: 10000
+- takeScreenshot: scan-choose
+
+- runFlow: subflows/scan-receipt-pick.yaml
+
+# Read: now the group, with what was read above the list.
+- assertVisible: "Trattoria Roma, €42.50\\. Read from your receipt\\. .*"
+- takeScreenshot: scan-read
+- tapOn:
+    id: "pick-group-.*"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: expense-description
+    timeout: 15000
+- assertVisible: "Read from your receipt\\. Check the details before saving\\."
+- assertVisible:
+    id: expense-description
+    text: Trattoria Roma
+- assertVisible:
+    id: expense-amount
+    text: "€42.50"
+- assertVisible: "Category: Food & drink"
+- takeScreenshot: scan-form
+
+# Nothing is saved until you do; a changed description makes this one easy to find.
+- evalScript: ${output.description = 'Receipt ' + Date.now()}
+- tapOn:
+    id: expense-description
+- eraseText: 20
+- inputText: ${output.description}
+# Into the middle: on iPad the keyboard is open and covers the bottom of the form.
+- scrollUntilVisible:
+    element:
+      id: expense-save
+    direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd
+- tapOn:
+    id: expense-save
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- tapOn: Activity
+- extendedWaitUntil:
+    visible: ".*${output.description}.*"
+    timeout: 20000
+- takeScreenshot: scan-saved

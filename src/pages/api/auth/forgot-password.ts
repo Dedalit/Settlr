@@ -2,16 +2,14 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { createClient } from "../../../lib/supabase";
+import { json, jsonError } from "../../../lib/http";
 
 export const POST: APIRoute = async ({ request, cookies, url }) => {
   const formData = await request.formData();
   const email = formData.get("email")?.toString();
 
   if (!email) {
-    return new Response(JSON.stringify({ success: false, message: "Inserisci un indirizzo email valido." }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
+    return jsonError(400, "validation_failed", "Enter a valid email address.");
   }
 
   const supabase = createClient({ request, cookies });
@@ -23,14 +21,8 @@ export const POST: APIRoute = async ({ request, cookies, url }) => {
   });
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
+    return jsonError(400, "auth_failed", error.message);
   }
 
-  return new Response(JSON.stringify({ success: true, message: "Controlla la tua casella email per il link di recupero." }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  return json({ success: true, message: "Check your inbox for the password reset link." });
 };

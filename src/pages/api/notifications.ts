@@ -2,10 +2,11 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession, getUsersByIds } from "@/lib/database";
+import { json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const { data: rows, error } = await supabase
@@ -16,7 +17,7 @@ export const GET: APIRoute = async ({ locals }) => {
     .limit(50);
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
   const actorIds = [...new Set((rows ?? []).map((n) => n.actor_id))];
@@ -34,12 +35,12 @@ export const GET: APIRoute = async ({ locals }) => {
 
   const unread = (rows ?? []).filter((n) => !n.read).length;
 
-  return new Response(JSON.stringify({ unread, notifications }));
+  return json({ unread, notifications });
 };
 
 export const PATCH: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const { error } = await supabase
@@ -49,8 +50,8 @@ export const PATCH: APIRoute = async ({ locals }) => {
     .eq("read", false);
 
   if (error) {
-    return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
+    return jsonError(500, "server_error", error.message);
   }
 
-  return new Response(JSON.stringify({ success: true }));
+  return json({ success: true });
 };

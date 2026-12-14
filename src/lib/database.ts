@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthUser } from "./supabase";
 
 export interface UserRef {
   id: number;
@@ -14,8 +15,17 @@ export function displayName(
   return user?.full_name || user?.username || fallback;
 }
 
-// Middleware has already verified the session, so only the numeric profile id is looked up here.
-export async function getApiSession({ user, supabase }: App.Locals) {
+export interface ApiSession {
+  supabase: SupabaseClient;
+  // From the verified access token; `user.amr` says how and when the user signed in.
+  user: AuthUser;
+  // The caller's numeric users.id.
+  me: number;
+}
+
+// Middleware has already verified the session (cookie or bearer token), so only the numeric
+// profile id is looked up here.
+export async function getApiSession({ user, supabase }: App.Locals): Promise<ApiSession | null> {
   if (!user || !supabase) return null;
   const { data } = await supabase.from("users").select("id").eq("auth_id", user.id).single();
   if (!data?.id) return null;
@@ -94,7 +104,7 @@ export async function fetchUserExpenses(supabase: SupabaseClient, userId: number
     supabase.from("groups").select("id, group_name").in("id", groupIds),
     supabase
       .from("expenses")
-      .select("id, group_id, description, created_at, paid_by ( user_id ), expense_split ( user_id, amount_owed )")
+      .select("id, group_id, description, value_amout, category, created_at, paid_by ( user_id ), expense_split ( user_id, amount_owed )")
       .in("group_id", groupIds)
       .order("created_at", { ascending: false }),
   ]);
@@ -155,7 +165,8 @@ async function callFunction<T>(
   return data;
 }
 
-// The caller's balance with each person; positive means they owe the caller.
+// The caller's balance with each person; positive means they owe the caller. Without a groupId it's
+// the sum over the groups the caller is in now, plus settlements recorded without a group.
 // People without shared activity have no row.
 export function getFriendBalances(
   supabase: SupabaseClient,
@@ -186,6 +197,18 @@ export function getSpendingSummary(supabase: SupabaseClient) {
 export async function getUserGroupIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
   const { data } = await supabase.from("group_members").select("group_id").eq("user_id", userId);
   return (data ?? []).map((r) => r.group_id).filter((id): id is number => id != null);
+}
+
+// The people the user is friends with right now (accepted friendships only).
+export async function getFriendIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
+  const { data } = await supabase
+    .from("friendships")
+    .select("user_id_1, user_id_2")
+    .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`)
+    .eq("status", "accepted");
+  return (data ?? [])
+    .map((f) => (f.user_id_1 === userId ? f.user_id_2 : f.user_id_1))
+    .filter((id): id is number => id != null);
 }
 
 // find a private 2-person group shared by the two users, if one exists
@@ -222,10 +245,22 @@ export async function logActivity(
   groupId: number | null,
   payload: Record<string, unknown> = {}
 ) {
-  await supabase.from("activity_log").insert({
-    actor_id: actorId,
-    event_type: eventType,
-    group_id: groupId,
-    payload,
-  });
+  await logActivities(supabase, actorId, eventType, [{ groupId, payload }]);
+}
+
+// several events of the same type by the same actor, in one request
+export async function logActivities(
+  supabase: SupabaseClient,
+  actorId: number,
+  eventType: string,
+  entries: { groupId: number | null; payload: Record<string, unknown> }[]
+) {
+  await supabase.from("activity_log").insert(
+    entries.map(({ groupId, payload }) => ({
+      actor_id: actorId,
+      event_type: eventType,
+      group_id: groupId,
+      payload,
+    }))
+  );
 }

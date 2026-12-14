@@ -2,27 +2,29 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { getApiSession } from "@/lib/database";
+import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
+import { sendPushesInBackground } from "@/lib/push";
 
 export const POST: APIRoute = async ({ request, locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   let body: any;
   try {
     body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ success: false, message: "Invalid JSON" }), { status: 400 });
+    return invalidJson();
   }
 
   const target = Number(body?.userId);
   if (!Number.isFinite(target) || target === me) {
-    return new Response(JSON.stringify({ success: false, message: "Invalid user" }), { status: 400 });
+    return jsonError(400, "validation_failed", "Invalid user");
   }
 
   const { data: targetUser } = await supabase.from("users").select("id").eq("id", target).single();
   if (!targetUser) {
-    return new Response(JSON.stringify({ success: false, message: "User not found" }), { status: 404 });
+    return jsonError(404, "not_found", "User not found");
   }
 
   const { data: existing } = await supabase
@@ -32,7 +34,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     .maybeSingle();
 
   if (existing) {
-    return new Response(JSON.stringify({ success: false, message: "A request already exists with this user" }), { status: 400 });
+    return jsonError(400, "request_exists", "A request already exists with this user");
   }
 
   const { data: friendship, error } = await supabase
@@ -42,7 +44,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     .single();
 
   if (error || !friendship) {
-    return new Response(JSON.stringify({ success: false, message: error?.message || "Could not send the request" }), { status: 500 });
+    return jsonError(500, "server_error", error?.message || "Could not send the request");
   }
 
   await supabase.rpc("create_notification", {
@@ -51,6 +53,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     notif_type: "friend_request",
     notif_payload: {},
   });
+  sendPushesInBackground(locals);
 
-  return new Response(JSON.stringify({ success: true, friendshipId: friendship.id }));
+  return json({ success: true, friendshipId: friendship.id });
 };

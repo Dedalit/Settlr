@@ -1,0 +1,87 @@
+# Activity against the local backend (seed data): the feed grouped by day, the filters changing
+# the list (the count under the filter and the empty state), and an entry opening its group.
+# Viewing the tab marks the notifications as read. Doesn't depend on amounts or exact counts.
+#   maestro test e2e/activity.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+# The user needs some expenses in their feed and no member changes (true for u1 and u2 in the seed;
+# set MEMBERS_EMPTY=false for a user with some).
+appId: com.dedalit.settlr
+env:
+  MEMBERS_EMPTY: 'true'
+---
+- runFlow: subflows/sign-in.yaml
+- tapOn: Activity
+- extendedWaitUntil:
+    visible:
+      id: activity-screen
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "\\d+ entries"
+    timeout: 15000
+- assertVisible:
+    id: activity-filter
+    text: "Show: All"
+- assertVisible: "Today|TODAY|Yesterday|YESTERDAY|.*day .*|.*DAY .*"
+- takeScreenshot: activity-all
+
+# Expenses only: the count changes to expenses.
+- tapOn:
+    id: activity-filter
+- extendedWaitUntil:
+    visible: Settlements
+    timeout: 5000
+- waitForAnimationToEnd
+- tapOn: Expenses
+- extendedWaitUntil:
+    visible:
+      id: activity-filter
+      text: "Show: Expenses"
+    timeout: 5000
+- assertVisible: "\\d+ expenses?"
+- assertNotVisible: "\\d+ entries"
+- assertVisible: ".*\\. Expense in .*"
+- takeScreenshot: activity-expenses
+
+# Members: nothing in the seed, so the empty state.
+- runFlow:
+    when:
+      true: ${MEMBERS_EMPTY == 'true'}
+    commands:
+      - tapOn:
+          id: activity-filter
+      - extendedWaitUntil:
+          visible: Settlements
+          timeout: 5000
+      - waitForAnimationToEnd
+      - tapOn: Members
+      - extendedWaitUntil:
+          visible: No member changes yet
+          timeout: 5000
+      - assertNotVisible: "\\d+ expenses?"
+
+# Back to everything.
+- tapOn:
+    id: activity-filter
+- extendedWaitUntil:
+    visible: Settlements
+    timeout: 5000
+- waitForAnimationToEnd
+- tapOn: All
+- extendedWaitUntil:
+    visible: "\\d+ entries"
+    timeout: 5000
+
+# An entry about one of your groups opens it.
+- scrollUntilVisible:
+    element:
+      id: "activity-link-.*"
+    direction: DOWN
+- waitForAnimationToEnd
+- tapOn:
+    id: "activity-link-.*"
+    index: 0
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible:
+      id: "(group|friend)-detail-screen"
+    timeout: 10000
+- takeScreenshot: activity-opened

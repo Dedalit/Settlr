@@ -1,0 +1,12 @@
+# On Home: "+" menu, "Scan receipt".
+appId: com.dedalit.settlr
+---
+- tapOn: Add
+- extendedWaitUntil:
+    visible: Scan receipt
+    timeout: 5000
+- tapOn: Scan receipt
+- extendedWaitUntil:
+    visible:
+      id: add-expense-sheet
+    timeout: 10000

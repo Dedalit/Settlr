@@ -1,0 +1,179 @@
+# Friends between two accounts against the local backend: EMAIL sends FRIEND_EMAIL a request, then
+# (signed in as the friend) it is accepted, the new friend's page opens, the friend is removed and
+# asked again, and finally EMAIL declines that second request. Ends with the two not being friends,
+# so any number of runs works; leftovers from a failed run are cleaned up first.
+#   maestro test e2e/friends.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!' \
+#     -e FRIEND_EMAIL=u7@example.test -e FRIEND_NAME='Elena Conti' -e MY_NAME='Sara Gallo'
+# Both accounts need at least one other friend (the "Add friend" row shows under the list).
+appId: com.dedalit.settlr
+---
+# Defaults for the variables (a flow's own env would override -e, so they're set here instead).
+- evalScript: "${output.friendEmail = typeof FRIEND_EMAIL === 'undefined' || !FRIEND_EMAIL ? 'u7@example.test' : FRIEND_EMAIL}"
+- evalScript: "${output.friendName = typeof FRIEND_NAME === 'undefined' || !FRIEND_NAME ? 'Elena Conti' : FRIEND_NAME}"
+- evalScript: "${output.myName = typeof MY_NAME === 'undefined' || !MY_NAME ? 'Sara Gallo' : MY_NAME}"
+- runFlow: subflows/sign-in.yaml
+- runFlow: subflows/friends-open.yaml
+
+# A friend's actions: a context menu on a long press (iOS), the "more" button (Android). Add
+# expense opens the expense sheet for that friend.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - longPressOn:
+          id: "friend-row-.*"
+          index: 0
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          text: "More actions for .*"
+          index: 0
+- extendedWaitUntil:
+    visible: Remove friend
+    timeout: 5000
+- takeScreenshot: friends-menu
+- tapOn: Add expense
+- extendedWaitUntil:
+    visible:
+      id: add-expense-sheet
+    timeout: 10000
+- assertVisible: "With your friend .*"
+- tapOn: Cancel
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 10000
+
+# From the "+" menu, an expense can go to a group or to a friend.
+- tapOn: Add
+- tapOn: Add expense
+- extendedWaitUntil:
+    visible:
+      id: add-expense-sheet
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "pick-friend-.*"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "pick-friend-.*"
+    index: 0
+- extendedWaitUntil:
+    visible: "With your friend .*"
+    timeout: 10000
+- tapOn: Cancel
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 10000
+
+# Leftovers from an earlier run: a request from the friend, or an accepted friendship.
+- runFlow:
+    when:
+      visible: "Decline ${output.friendName}'s friend request"
+    commands:
+      - tapOn: "Decline ${output.friendName}'s friend request"
+      - extendedWaitUntil:
+          notVisible: "Decline ${output.friendName}'s friend request"
+          timeout: 10000
+- runFlow:
+    when:
+      visible: "${output.friendName}\\. .*"
+    commands:
+      - tapOn: "${output.friendName}\\. .*"
+      - runFlow: subflows/friends-remove.yaml
+- takeScreenshot: friends-list
+
+# Send the request.
+- runFlow: subflows/friends-add-friend.yaml
+- assertVisible: "Search by name or username\\. To find someone by email, type their whole address: only exact addresses match\\."
+- tapOn:
+    id: add-friend-search
+- inputText: "${output.friendName}"
+- extendedWaitUntil:
+    visible: "${output.friendName}.*"
+    timeout: 10000
+- runFlow:
+    when:
+      visible: "Add ${output.friendName} as a friend"
+    commands:
+      - tapOn: "Add ${output.friendName} as a friend"
+- extendedWaitUntil:
+    visible: "${output.friendName}\\. .*Request sent"
+    timeout: 10000
+- takeScreenshot: add-friend-sent
+# A partial email address doesn't match anyone, and the sheet says why.
+- eraseText: 40
+- inputText: "${output.friendEmail.split('@')[0]}@"
+- extendedWaitUntil:
+    visible: Email addresses only match when they are complete.*
+    timeout: 10000
+- tapOn: Done
+
+# The friend accepts.
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${output.friendEmail}
+- runFlow: subflows/friends-open.yaml
+- extendedWaitUntil:
+    visible: "Accept ${output.myName}'s friend request"
+    timeout: 10000
+- takeScreenshot: friends-request
+- tapOn: "Accept ${output.myName}'s friend request"
+- extendedWaitUntil:
+    notVisible: "Accept ${output.myName}'s friend request"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "${output.myName}\\. (Owes you|You owe|Settled up).*"
+    direction: DOWN
+    timeout: 15000
+
+# The new friend's page: balance in words, actions, history or its empty state.
+- tapOn: "${output.myName}\\. .*"
+- extendedWaitUntil:
+    visible:
+      id: friend-balance
+    timeout: 15000
+- assertVisible:
+    id: friend-balance
+    text: "(${output.myName} owes you|You owe ${output.myName}|You're settled up).*"
+- assertVisible:
+    id: friend-add-expense
+- takeScreenshot: friend-detail
+
+# Remove the friend, then ask again.
+- runFlow: subflows/friends-remove.yaml
+- extendedWaitUntil:
+    notVisible: "${output.myName}\\. .*"
+    timeout: 10000
+- runFlow: subflows/friends-add-friend.yaml
+- tapOn:
+    id: add-friend-search
+- inputText: "${output.myName}"
+- extendedWaitUntil:
+    visible: "Add ${output.myName} as a friend"
+    timeout: 10000
+- tapOn: "Add ${output.myName} as a friend"
+- extendedWaitUntil:
+    visible: "${output.myName}\\. .*Request sent"
+    timeout: 10000
+- tapOn: Done
+
+# Back as the first account: decline the new request.
+- runFlow: subflows/sign-in.yaml
+- runFlow: subflows/friends-open.yaml
+- extendedWaitUntil:
+    visible: "Decline ${output.friendName}'s friend request"
+    timeout: 10000
+- tapOn: "Decline ${output.friendName}'s friend request"
+- extendedWaitUntil:
+    notVisible: "Decline ${output.friendName}'s friend request"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "${output.friendName}\\. .*"
+    timeout: 10000

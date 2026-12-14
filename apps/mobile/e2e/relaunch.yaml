@@ -1,0 +1,49 @@
+# Reopening the app always starts on Home, with the Home tab selected, whatever tab was used last.
+# (The app starts at "/"; that has to lead to the Home tab and no other.)
+#   maestro test e2e/relaunch.yaml -e EMAIL=u1@example.test -e PASSWORD='Password123!'
+appId: com.dedalit.settlr
+---
+- runFlow: subflows/sign-in.yaml
+- assertVisible:
+    text: Home
+    selected: true
+
+# From Friends.
+- tapOn: Friends
+- extendedWaitUntil:
+    visible:
+      id: friends-screen
+    timeout: 10000
+- runFlow: subflows/relaunch-to-home.yaml
+- takeScreenshot: relaunch-from-friends
+
+# From Activity.
+- tapOn: Activity
+- extendedWaitUntil:
+    visible:
+      id: activity-screen
+    timeout: 10000
+- runFlow: subflows/relaunch-to-home.yaml
+- takeScreenshot: relaunch-from-activity
+
+# Each tab opens its own screen after a relaunch, and Home is one tap away.
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- tapOn: Activity
+- extendedWaitUntil:
+    visible:
+      id: activity-screen
+    timeout: 10000
+- tapOn: Friends
+- extendedWaitUntil:
+    visible:
+      id: friends-screen
+    timeout: 10000
+- tapOn: Home
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000

@@ -5,7 +5,9 @@
     "**/*"
   ],
   "exclude": [
-    "dist"
+    "dist",
+    "apps",
+    "tools"
   ],
   "compilerOptions": {
     "jsx": "react-jsx",

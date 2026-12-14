@@ -1,0 +1,143 @@
+# Inviting a friend to a group, against the local backend.
+#   maestro test e2e/invite.yaml -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+# EMAIL creates a new group and invites FRIEND (their friend, who signs in with FRIEND_EMAIL and the
+# same password), who then joins from the Groups tab. Both leave the group again at the end, so
+# any number of runs works.
+appId: com.dedalit.settlr
+env:
+  FRIEND: "${typeof FRIEND === 'undefined' ? 'Anna Marino' : FRIEND}"
+  FRIEND_EMAIL: "${typeof FRIEND_EMAIL === 'undefined' ? 'u11@example.test' : FRIEND_EMAIL}"
+---
+- evalScript: ${output.group = 'Invite ' + Date.now()}
+- runFlow: subflows/sign-in.yaml
+
+# A new group to invite into.
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: groups-new-group
+    direction: DOWN
+- tapOn:
+    id: groups-new-group
+- extendedWaitUntil:
+    visible:
+      id: create-group-name
+    timeout: 10000
+- tapOn:
+    id: create-group-name
+- inputText: ${output.group}
+- tapOn:
+    id: create-group-submit
+- extendedWaitUntil:
+    visible:
+      id: group-invite
+    timeout: 15000
+
+# Invite FRIEND: the row turns into "Invited" and the invitation waits for an answer.
+- tapOn:
+    id: group-invite
+- extendedWaitUntil:
+    visible:
+      id: invite-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Friends you invite join ${output.group} once they accept\\."
+    timeout: 10000
+- scrollUntilVisible:
+    element: Invite ${FRIEND}
+    direction: DOWN
+- tapOn: Invite ${FRIEND}
+- extendedWaitUntil:
+    visible: "${FRIEND}, .*invited"
+    timeout: 10000
+- takeScreenshot: invite-sheet
+- tapOn: Done
+- extendedWaitUntil:
+    notVisible:
+      id: invite-sheet
+    timeout: 10000
+
+# Opening it again: FRIEND is waiting for an answer and can't be invited twice.
+- tapOn:
+    id: group-invite
+- extendedWaitUntil:
+    visible: "${FRIEND}, Invited .*"
+    timeout: 10000
+- assertNotVisible: Invite ${FRIEND}
+- tapOn: Done
+
+# FRIEND joins from the Groups tab, sees both members, and leaves again.
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${FRIEND_EMAIL}
+- tapOn: Groups
+- extendedWaitUntil:
+    visible: Join ${output.group}
+    timeout: 15000
+- assertVisible: "${output.group}.*invited you.*"
+- takeScreenshot: invite-received
+- tapOn: Join ${output.group}
+- extendedWaitUntil:
+    visible: "${output.group}\\. You're settled up\\. 2 members.*"
+    timeout: 15000
+- assertNotVisible: Join ${output.group}
+- scrollUntilVisible:
+    element: "${output.group}\\..*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "${output.group}\\..*"
+- extendedWaitUntil:
+    visible:
+      id: group-facts
+      text: ".* · 2 members.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: group-leave
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: group-leave
+- tapOn: Leave
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "${output.group}.*"
+    timeout: 10000
+
+# The inviter leaves too.
+- runFlow: subflows/sign-in.yaml
+- tapOn: Groups
+- extendedWaitUntil:
+    visible:
+      id: groups-screen
+    timeout: 10000
+- scrollUntilVisible:
+    element: "${output.group}\\..*"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn: "${output.group}\\..*"
+- extendedWaitUntil:
+    visible:
+      id: group-facts
+      text: ".* · 1 member.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: group-leave
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: group-leave
+- tapOn: Leave
+- extendedWaitUntil:
+    notVisible: "${output.group}.*"
+    timeout: 10000

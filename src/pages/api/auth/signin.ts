@@ -1,8 +1,9 @@
-// FONDAMENTALE: Dice ad Astro di non pre-renderizzare questa rotta a tempo di build
+// Tells Astro not to prerender this route at build time.
 export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { createClient } from "../../../lib/supabase";
+import { json, jsonError } from "../../../lib/http";
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   try {
@@ -11,47 +12,23 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     const password = formData.get("password")?.toString();
 
     if (!email || !password) {
-      return new Response(
-        JSON.stringify({ success: false, message: "Email and password are required" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        }
-      );
+      return jsonError(400, "validation_failed", "Email and password are required");
     }
 
     const supabase = createClient({ request, cookies });
 
-    // signInWithPassword aggiorna automaticamente i cookie tramite createClient
+    // signInWithPassword sets the session cookies through createClient.
     const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
-      return new Response(
-        JSON.stringify({ success: false, message: error.message }),
-        {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        }
-      );
+      return jsonError(401, "auth_failed", error.message);
     }
 
-    return new Response(
-      JSON.stringify({ success: true, message: "Signed in successfully" }),
-      {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }
-    );
+    return json({ success: true, message: "Signed in successfully" });
   } catch (err: any) {
-    return new Response(
-      JSON.stringify({ success: false, message: err?.message || "Internal server error" }),
-      {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      }
-    );
+    return jsonError(500, "server_error", err?.message || "Internal server error");
   }
 };

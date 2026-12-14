@@ -1,0 +1,12 @@
+# The local backend is a standalone project with its own lockfile. It is not part of the
+# website's workspace (the repository root), so installing here never touches the root
+# lockfile, the website build or the Cloudflare deploy.
+packages: []
+# pnpm 11 blocks dependency build scripts unless listed here. The Postgres binary packages
+# only re-create the symlinks between their bundled libraries (scripts/hydrate-symlinks.js);
+# `pnpm bootstrap` runs that step itself as well, in case it was skipped.
+allowBuilds:
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/darwin-x64': true
+  '@embedded-postgres/linux-arm64': true
+  '@embedded-postgres/linux-x64': true

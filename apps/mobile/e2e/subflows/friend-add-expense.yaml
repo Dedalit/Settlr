@@ -1,0 +1,26 @@
+# On a friend's page: adds a €2 expense with the friend, and waits until the sheet has closed.
+appId: com.dedalit.settlr
+---
+- tapOn:
+    id: friend-add-expense
+- extendedWaitUntil:
+    visible:
+      id: add-expense-sheet
+    timeout: 10000
+- tapOn:
+    id: expense-description
+- inputText: Coffee
+- tapOn:
+    id: expense-amount
+- inputText: "2,00"
+- runFlow: close-number-pad.yaml
+- scrollUntilVisible:
+    element:
+      id: expense-save
+    direction: DOWN
+- tapOn:
+    id: expense-save
+- extendedWaitUntil:
+    notVisible:
+      id: add-expense-sheet
+    timeout: 15000

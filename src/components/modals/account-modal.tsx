@@ -5,7 +5,7 @@ import { Modal } from "@/components/ui/modal"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Check, Save, LoaderCircle, AlertCircle, Eye, EyeOff, KeyRound } from "lucide-react"
+import { Check, Save, LoaderCircle, AlertCircle, AlertTriangle, Eye, EyeOff, KeyRound, Trash2 } from "lucide-react"
 
 interface AccountModalProps {
   open: boolean
@@ -156,7 +156,168 @@ export function AccountModal({ open, onClose, user, onSave }: AccountModalProps)
           {saving ? <LoaderCircle className="size-4 animate-spin" /> : saved ? <Check className="size-4" /> : <Save className="size-4" />}
           {saving ? "Saving…" : saved ? "Saved" : "Save changes"}
         </Button>
+
+        <DeleteAccountSection email={email} />
       </div>
     </Modal>
+  )
+}
+
+const euro = (amount: number) => `€${amount.toFixed(2)}`
+
+// Deleting needs a sign-in from the last 10 minutes, so the password is checked again first: signing in
+// again refreshes the session cookies, then DELETE /api/account removes the account.
+function DeleteAccountSection({ email }: { email: string }) {
+  const [confirming, setConfirming] = React.useState(false)
+  const [password, setPassword] = React.useState("")
+  const [deleting, setDeleting] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [balances, setBalances] = React.useState<{ youOwe: number; owedToYou: number } | null>(null)
+
+  React.useEffect(() => {
+    if (!confirming) return
+    let mounted = true
+    fetch("/api/dashboard")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const stats = data?.stats
+        if (!mounted || !stats) return
+        setBalances({ youOwe: Number(stats.youOwe) || 0, owedToYou: Number(stats.owedToYou) || 0 })
+      })
+      // Without the figures the general explanation still applies.
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
+  }, [confirming])
+
+  const openBalances = [
+    balances && balances.youOwe >= 0.01 ? `you owe ${euro(balances.youOwe)}` : null,
+    balances && balances.owedToYou >= 0.01 ? `you're owed ${euro(balances.owedToYou)}` : null,
+  ].filter((part): part is string => part !== null)
+
+  const handleDelete = async () => {
+    if (deleting || !password) return
+    setDeleting(true)
+    setError(null)
+    try {
+      const form = new FormData()
+      form.set("email", email)
+      form.set("password", password)
+      const signIn = await fetch("/api/auth/signin", { method: "POST", body: form })
+      if (!signIn.ok) {
+        const data = await signIn.json().catch(() => null)
+        const message: string = data?.message ?? ""
+        setError(
+          /invalid login credentials/i.test(message)
+            ? "That password isn't right."
+            : message || "Couldn't check your password. Please try again."
+        )
+        setDeleting(false)
+        return
+      }
+
+      const res = await fetch("/api/account", { method: "DELETE" })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.success) {
+        setError(data?.message || "We couldn't delete your account. Please try again.")
+        setDeleting(false)
+        return
+      }
+      // Stays in the deleting state until the landing page loads.
+      window.location.href = "/"
+    } catch {
+      setError("We couldn't delete your account. Check your connection and try again.")
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <div className="w-full border-t border-border pt-5">
+      <h3 className="text-xs font-black uppercase tracking-tight text-destructive">Delete account</h3>
+      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+        Permanently delete your Settlr account. Expenses and settlements you share with other people stay for them.
+      </p>
+
+      {!confirming ? (
+        <Button
+          variant="destructive"
+          onClick={() => setConfirming(true)}
+          className="mt-4 h-11 w-full rounded-full text-sm font-semibold"
+        >
+          <Trash2 className="size-4" /> Delete account…
+        </Button>
+      ) : (
+        <div className="mt-4 space-y-4 rounded-2xl border border-destructive/30 bg-destructive/5 p-4">
+          <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-foreground">
+            <li>Your name, username and profile photo are removed, and you're signed out everywhere.</li>
+            <li>Your friends, group invites, notifications and devices are deleted.</li>
+            <li>
+              Expenses, payments and settlements you share stay in your groups as &ldquo;Deleted user&rdquo;, so other
+              people&apos;s balances stay correct.
+            </li>
+            <li className="font-semibold">This can&apos;t be undone.</li>
+          </ul>
+
+          {openBalances.length > 0 && (
+            <p className="flex gap-2 rounded-xl border border-border bg-card/70 px-3 py-2.5 text-xs leading-relaxed text-foreground">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+              <span>
+                You still have open balances ({openBalances.join(", ")}). They stay with the other people after you
+                leave. Settle up first if you can.
+              </span>
+            </p>
+          )}
+
+          <div>
+            <label htmlFor="delete-account-password" className="mb-1.5 block text-xs font-semibold text-foreground">
+              Enter your password to confirm
+            </label>
+            <Input
+              id="delete-account-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleDelete()
+              }}
+              disabled={deleting}
+              placeholder="Password"
+              className="h-11 rounded-3xl border-border bg-input text-foreground placeholder:text-muted-foreground"
+            />
+          </div>
+
+          {error && (
+            <p role="alert" className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
+              <AlertCircle className="size-3.5 shrink-0" /> {error}
+            </p>
+          )}
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setConfirming(false)
+                setPassword("")
+                setError(null)
+              }}
+              disabled={deleting}
+              className="h-11 flex-1 rounded-full text-sm font-semibold"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleDelete}
+              disabled={deleting || !password}
+              className="h-11 flex-1 rounded-full bg-destructive text-sm font-semibold text-white hover:bg-destructive/90"
+            >
+              {deleting ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+              {deleting ? "Deleting…" : "Delete my account"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

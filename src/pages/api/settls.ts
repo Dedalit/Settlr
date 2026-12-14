@@ -2,10 +2,11 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import { displayName, getApiSession, fetchUserExpenses, getBalanceTotals } from "@/lib/database";
+import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
   const session = await getApiSession(locals);
-  if (!session) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401 });
+  if (!session) return unauthorized();
   const { supabase, me } = session;
 
   const [{ groupNames, expenses }, { data: settlementRows }, { claims, debts, received, sent }] = await Promise.all([
@@ -14,7 +15,9 @@ export const GET: APIRoute = async ({ locals }) => {
       .from("settlements")
       .select("id, created_at, group_id, payer_id, payee_id, amount")
       .or(`payer_id.eq.${me},payee_id.eq.${me}`)
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      // settlements of one payment have the same created_at
+      .order("id"),
     getBalanceTotals(supabase),
   ]);
   const settlements = settlementRows ?? [];
@@ -102,12 +105,10 @@ export const GET: APIRoute = async ({ locals }) => {
   const owedToYou = Math.max(0, Math.round((claims - received) * 100) / 100);
   const youOwe = Math.max(0, Math.round((debts - sent) * 100) / 100);
 
-  return new Response(
-    JSON.stringify({
-      owedToYou,
-      youOwe,
-      netBalance: Math.round(((claims - received) - (debts - sent)) * 100) / 100,
-      transactions: limited,
-    })
-  );
+  return json({
+    owedToYou,
+    youOwe,
+    netBalance: Math.round(((claims - received) - (debts - sent)) * 100) / 100,
+    transactions: limited,
+  });
 };

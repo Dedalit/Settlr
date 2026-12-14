@@ -1,0 +1,66 @@
+# Signs in against the local backend (see e2e/README.md) and visits each tab.
+appId: com.dedalit.settlr
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible:
+      id: sign-in-screen
+    timeout: 60000
+- takeScreenshot: 01-sign-in
+- tapOn:
+    id: sign-in-email
+    retryTapIfNoChange: true
+- inputText: ${EMAIL}
+- tapOn:
+    id: sign-in-password
+    retryTapIfNoChange: true
+- inputText: ${PASSWORD}
+- tapOn:
+    id: sign-in-submit
+    retryTapIfNoChange: true
+# iOS offers to save the password after the first sign-in. On iPhone Maestro can tap it by name;
+# on iPad the prompt lives outside the app's view tree (the app is hidden while it shows), so it is
+# dismissed by position.
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in-screen
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible:
+      id: home-screen
+    timeout: 6000
+    optional: true
+- tapOn:
+    text: Not Now
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: home-screen
+    commands:
+      - tapOn:
+          point: 41%,58%
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- takeScreenshot: 02-home
+- tapOn: Groups
+- assertVisible:
+    id: groups-screen
+- takeScreenshot: 03-groups
+- tapOn: Friends
+- assertVisible:
+    id: friends-screen
+- takeScreenshot: 04-friends
+- tapOn: Activity
+- assertVisible:
+    id: activity-screen
+- takeScreenshot: 05-activity
+- tapOn: Home
+- tapOn: Account
+- assertVisible:
+    id: account-sheet
+- takeScreenshot: 06-account

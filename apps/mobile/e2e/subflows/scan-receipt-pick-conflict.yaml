@@ -1,0 +1,24 @@
+# Like scan-receipt-pick.yaml, for a form that already has other values: ends with the question
+# whether to replace them.
+appId: com.dedalit.settlr
+---
+- repeat:
+    times: 2
+    while:
+      notVisible: Replace what you entered\?
+    commands:
+      - tapOn:
+          id: scan-library
+          optional: true
+      - extendedWaitUntil:
+          visible:
+            id: nothing-just-a-pause
+          timeout: 5000
+          optional: true
+      - tapOn:
+          point: 16%,25%
+      - extendedWaitUntil:
+          visible: Replace what you entered\?
+          timeout: 20000
+          optional: true
+- assertVisible: Replace what you entered\?

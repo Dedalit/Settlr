@@ -25,6 +25,16 @@ import { ChevronsUpDownIcon, Settings, BadgeCheckIcon, LogOutIcon } from "lucide
 import { AccountModal } from "@/components/modals/account-modal"
 import { SettingsModal } from "@/components/modals/settings-modal"
 
+// Sign-out is POST-only: submit a form so the browser follows the redirect to the sign-in page.
+function signOut() {
+  const form = document.createElement("form")
+  form.method = "POST"
+  form.action = "/api/auth/signout"
+  form.style.display = "none"
+  document.body.appendChild(form)
+  form.submit()
+}
+
 export function NavUser({ user: initialUser }: { user?: { name: string; email: string; avatar: string } } = {}) {
   const { isMobile } = useSidebar()
   const [user, setUser] = useState(initialUser ?? { name: 'User', email: '', avatar: '/avatars/shadcn.jpg' })
@@ -83,7 +93,7 @@ export function NavUser({ user: initialUser }: { user?: { name: string; email: s
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => window.location.href = "/api/auth/signout"}>
+            <DropdownMenuItem onClick={signOut}>
               <LogOutIcon />
               Log out
             </DropdownMenuItem>

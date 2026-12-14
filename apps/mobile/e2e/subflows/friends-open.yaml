@@ -1,0 +1,12 @@
+# Opens the Friends tab and waits until the list has loaded.
+appId: com.dedalit.settlr
+---
+- tapOn: Friends
+- extendedWaitUntil:
+    visible:
+      id: friends-screen
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "friend-row-.*"
+    timeout: 15000

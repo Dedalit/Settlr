@@ -28,6 +28,8 @@ interface Transaction {
 
 interface FriendResponse {
   friend: FriendData
+  // The signed-in user.
+  me?: { id: number; name: string }
   transactions: Transaction[]
 }
 
@@ -106,7 +108,11 @@ export function FriendDetail({ id }: { id: string }) {
   const owesYou = friend.balance > 0 ? friend.balance : 0
   const youOwe = friend.balance < 0 ? Math.abs(friend.balance) : 0
 
-  const expenseMembers = [{ id: friend.id, name: friend.name, avatar: friend.avatar }]
+  // You and the friend; you come first, so you're the default payer.
+  const expenseMembers = [
+    ...(data.me ? [{ id: data.me.id, name: data.me.name }] : []),
+    { id: friend.id, name: friend.name, avatar: friend.avatar },
+  ]
   const settlTargets =
     friend.balance !== 0
       ? [{ id: Number(friend.id), name: friend.name, avatar: friend.avatar, amount: Math.abs(friend.balance) }]
