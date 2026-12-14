@@ -1,8 +1,6 @@
 -- Expenses saved in one transaction, and retry-safe creation of expenses and settlements.
 --
--- DRAFT. Not applied anywhere. Apply after push.sql and before deploying the code that calls
--- create_expense() (POST /api/expenses): until this is applied, adding an expense fails with a 500.
--- POST /api/settlements needs it too, through settle_friend.sql.
+-- Applied on 2026-12-14, before deploying the code that calls create_expense() (PR #21).
 --
 -- What it does:
 --   * POST /api/expenses wrote the expense, its payer and its splits with three separate requests, so
