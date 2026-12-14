@@ -1,45 +1,47 @@
-# Scans a receipt from the "+" menu: says "Not now" to the consent first, then agrees, chooses a
-# photo, picks a group, checks the prefilled form and saves.
+# Scans a receipt from the "+" menu: a photo without a receipt, then one with; picks a group, checks the
+# prefilled form and saves.
+#   e2e/scripts/add-receipt-photos.sh <id>     # before each run: they have to be the two newest photos
 #   maestro test e2e/scan-receipt.yaml -e EMAIL=u9@example.test -e PASSWORD='Password123!'
-# The simulator needs at least one photo (new ones have a few) and has no document scanner. The
-# local backend always reads the same receipt: Trattoria Roma, €42.50, food. It allows 5 scans a
-# minute for each account.
+# Both are invented: a letter, and a receipt of Trattoria Roma, €42.50. Simulators have no document
+# scanner, so the photo picker is used. Reading happens on the simulator itself; its first scan can
+# take half a minute.
 appId: com.dedalit.settlr
 ---
 - runFlow: subflows/sign-in.yaml
 
-# The consent comes first; "Not now" goes back without choosing a photo.
+# Straight to the question: camera or photo? Cancel goes back.
 - runFlow: subflows/scan-receipt-open.yaml
-- extendedWaitUntil:
-    visible:
-      id: scan-consent
-    timeout: 10000
-- assertVisible: ".*sent to Settlr and to Anthropic, the company whose AI.*"
-- assertNotVisible:
-    id: scan-library
-- takeScreenshot: scan-consent
+- assertVisible:
+    id: scan-camera
+- assertVisible: "Your photo stays on this iPhone\\.|Your photo stays on this iPad\\."
+- takeScreenshot: scan-choose
 - tapOn:
-    id: scan-not-now
+    id: scan-exit
 - extendedWaitUntil:
     notVisible:
       id: add-expense-sheet
     timeout: 10000
 
-# It wasn't agreed to, so it's asked again.
+# A photo without a receipt.
 - runFlow: subflows/scan-receipt-open.yaml
-- extendedWaitUntil:
-    visible:
-      id: scan-consent
-    timeout: 10000
+- runFlow:
+    file: subflows/scan-receipt-pick.yaml
+    env:
+      PHOTO: "37%,21%"
+      RESULT: scan-failed
+- assertVisible: Couldn't read the receipt
+- assertVisible:
+    id: scan-type
+- takeScreenshot: scan-failed
 - tapOn:
-    id: scan-agree
-- extendedWaitUntil:
-    visible:
-      id: scan-library
-    timeout: 10000
-- takeScreenshot: scan-choose
+    id: scan-retry
 
-- runFlow: subflows/scan-receipt-pick.yaml
+# The receipt.
+- runFlow:
+    file: subflows/scan-receipt-pick.yaml
+    env:
+      PHOTO: "16%,21%"
+      RESULT: receipt-note
 
 # Read: now the group, with what was read above the list.
 - assertVisible: "Trattoria Roma, €42.50\\. Read from your receipt\\. .*"

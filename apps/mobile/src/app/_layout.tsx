@@ -10,6 +10,7 @@ import { useUpdateRequired } from '@/features/app-update/update-required';
 import { AuthProvider, useAuth } from '@/features/auth/auth-provider';
 import { startNotifications } from '@/features/notifications/start';
 import { queryClient, startQueryManagers } from '@/features/query/query-client';
+import { forgetReceiptConsent } from '@/features/receipts/forget-consent';
 import { useBalanceWidget } from '@/features/widget/use-balance-widget';
 import { useNavigationTheme, useTheme } from '@/theme';
 import type { StackScreenOptions } from '@/theme/navigation';
@@ -17,6 +18,7 @@ import type { StackScreenOptions } from '@/theme/navigation';
 void SplashScreen.preventAutoHideAsync();
 startQueryManagers();
 startNotifications();
+void forgetReceiptConsent();
 
 export default function RootLayout() {
   return (

@@ -48,6 +48,7 @@ import {
   describeFields,
   prefillConflicts,
 } from '@/features/receipts/prefill';
+import { canScanReceipts } from '@/features/receipts/support';
 import { useReceiptScan } from '@/features/receipts/use-receipt-scan';
 import { ReceiptNote } from '@/screens/receipts/receipt-note';
 import { ScanSteps } from '@/screens/receipts/scan-steps';
@@ -79,7 +80,6 @@ type Pick = { kind: 'group' | 'friend'; id: number };
 
 export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId: fixedFriendId = null }: AddExpenseSheetProps) {
   const router = useRouter();
-  const online = useIsOnline();
   const { format } = useMoney();
   const [picked, setPicked] = useState<Pick | null>(null);
   const fixed: Pick | null =
@@ -105,7 +105,7 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
   }
   const onChangeTarget = fixed === null ? changeTarget : undefined;
 
-  const scanFirst = source === 'scan';
+  const scanFirst = source === 'scan' && canScanReceipts;
   const scan = useReceiptScan(onReceiptRead, { openAtStart: scanFirst });
   const scanning = scan.state.step !== 'off';
   // Opened with "Scan receipt" and the form hasn't been on screen yet: leaving closes the sheet.
@@ -113,7 +113,7 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
 
   function startScan() {
     Keyboard.dismiss();
-    void scan.session.open();
+    scan.session.open();
   }
 
   function leaveScan() {
@@ -174,19 +174,16 @@ export function AddExpenseSheet({ source, groupId: fixedGroupId = null, friendId
       <View style={[styles.content, scanning ? styles.hidden : null]}>
         <SheetHeader title="Add expense" closeTitle="Cancel" />
         {receipt ? <ReceiptNote receipt={receipt} withSummary={target === null} /> : null}
-        <Button
-          title={receipt ? 'Scan another receipt' : 'Scan receipt'}
-          variant="tinted"
-          onPress={startScan}
-          disabled={!online}
-          accessibilityHint={
-            online
-              ? 'Fills in the expense from a photo'
-              : "You're offline. Receipts can be scanned once you're back online."
-          }
-          block
-          testID="expense-scan"
-        />
+        {canScanReceipts ? (
+          <Button
+            title={receipt ? 'Scan another receipt' : 'Scan receipt'}
+            variant="tinted"
+            onPress={startScan}
+            accessibilityHint="Fills in the expense from a photo"
+            block
+            testID="expense-scan"
+          />
+        ) : null}
         {target === null ? (
           <TargetPicker onPick={setPicked} />
         ) : target.kind === 'group' ? (

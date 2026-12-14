@@ -13,7 +13,6 @@ import { errorMessage, isApiError } from '@/features/api/errors';
 import { useAuth } from '@/features/auth/auth-provider';
 import { useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
-import { withdrawReceiptConsent } from '@/features/receipts/consent';
 import { radii, spacing, useTheme } from '@/theme';
 
 import { PageHeader } from './page-header';
@@ -31,7 +30,7 @@ const CONSEQUENCES = [
  */
 export function DeleteAccountPage({ email, onBack }: { email: string; onBack: () => void }) {
   const online = useIsOnline();
-  const { session, signOut } = useAuth();
+  const { signOut } = useAuth();
   const { colors } = useTheme();
   const { format } = useMoney();
   const balances = useOpenBalances();
@@ -64,8 +63,6 @@ export function DeleteAccountPage({ email, onBack }: { email: string; onBack: ()
       setDeleting(false);
       return;
     }
-    // Kept per account on this device, so nothing else clears it.
-    if (session) await withdrawReceiptConsent(session.user.id).catch(() => undefined);
     // The account is gone: clean up exactly like signing out (session, keys, cached data).
     AccessibilityInfo.announceForAccessibility('Your account has been deleted');
     Alert.alert('Account deleted', 'Your Settlr account has been deleted.');

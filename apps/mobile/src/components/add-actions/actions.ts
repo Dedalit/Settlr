@@ -1,5 +1,7 @@
 import type { Href } from 'expo-router';
 
+import { canScanReceipts } from '@/features/receipts/support';
+
 import type { SFSymbolName } from '../icon';
 
 export interface AddAction {
@@ -7,22 +9,24 @@ export interface AddAction {
   title: string;
   iosIcon: SFSymbolName;
   href: Href;
-  /** Can't be started offline (the others explain it on their own screen). */
-  needsConnection?: boolean;
 }
+
+const SCAN_RECEIPT: AddAction = {
+  id: 'scan-receipt',
+  title: 'Scan receipt',
+  iosIcon: 'doc.text.viewfinder',
+  href: { pathname: '/add-expense', params: { source: 'scan' } },
+};
 
 /** The "+" menu on the tab screens. */
 export const ADD_ACTIONS: readonly AddAction[] = [
   { id: 'add-expense', title: 'Add expense', iosIcon: 'plus.circle', href: '/add-expense' },
-  {
-    id: 'scan-receipt',
-    title: 'Scan receipt',
-    iosIcon: 'doc.text.viewfinder',
-    href: { pathname: '/add-expense', params: { source: 'scan' } },
-    needsConnection: true,
-  },
+  ...(canScanReceipts ? [SCAN_RECEIPT] : []),
   { id: 'settle-up', title: 'Settle up', iosIcon: 'arrow.left.arrow.right', href: '/settle-up' },
 ];
+
+/** Read by screen readers after "Add". */
+export const ADD_HINT = canScanReceipts ? 'Add an expense, scan a receipt or settle up' : 'Add an expense or settle up';
 
 /** Extra items a tab can add to its "+" menu, shown after the common ones. */
 export const CREATE_GROUP_ACTION: AddAction = {

@@ -1,8 +1,7 @@
-# Scans a receipt from the Add expense form after typing in it: "Not now" and "Keep mine" leave what
-# was typed, "Replace" takes the receipt's values. Then withdraws the permission in the Account sheet
-# and checks that the next scan asks again. Saves nothing.
+# Scans a receipt from the Add expense form after typing in it: "Cancel" and "Keep mine" leave what was
+# typed, "Replace" takes the receipt's values. Saves nothing.
+#   e2e/scripts/add-receipt-photos.sh <id>     # before each run: the receipt has to be the newest photo
 #   maestro test e2e/scan-receipt-form.yaml -e EMAIL=u10@example.test -e PASSWORD='Password123!'
-# Same conditions as scan-receipt.yaml. Uses 2 of the 5 scans a minute.
 appId: com.dedalit.settlr
 ---
 - runFlow: subflows/sign-in.yaml
@@ -27,7 +26,7 @@ appId: com.dedalit.settlr
 - inputText: "30,00"
 - runFlow: subflows/close-number-pad.yaml
 
-# "Not now" goes back to the form, with everything still in it.
+# "Cancel" goes back to the form, with everything still in it.
 - scrollUntilVisible:
     element:
       id: expense-scan
@@ -36,10 +35,10 @@ appId: com.dedalit.settlr
     id: expense-scan
 - extendedWaitUntil:
     visible:
-      id: scan-consent
+      id: scan-library
     timeout: 10000
 - tapOn:
-    id: scan-not-now
+    id: scan-exit
 - extendedWaitUntil:
     visible:
       id: expense-description
@@ -54,10 +53,8 @@ appId: com.dedalit.settlr
     id: expense-scan
 - extendedWaitUntil:
     visible:
-      id: scan-consent
+      id: scan-library
     timeout: 10000
-- tapOn:
-    id: scan-agree
 - runFlow: subflows/scan-receipt-pick-conflict.yaml
 - assertVisible: "(?s).*Description: Trattoria Roma.*Amount: €42.50.*"
 - takeScreenshot: scan-conflict
@@ -74,7 +71,7 @@ appId: com.dedalit.settlr
     text: "€30.00"
 - assertVisible: "Category: Food & drink"
 
-# Again, now taking the receipt's values. No consent this time.
+# Again, now taking the receipt's values.
 - tapOn:
     id: expense-scan
 - extendedWaitUntil:
@@ -95,34 +92,4 @@ appId: com.dedalit.settlr
 - extendedWaitUntil:
     notVisible:
       id: add-expense-sheet
-    timeout: 10000
-
-# Withdrawing the permission: the next scan asks again.
-- tapOn: Account
-- scrollUntilVisible:
-    element:
-      id: account-receipt-scanning
-    direction: DOWN
-    centerElement: true
-    timeout: 20000
-- assertVisible: Receipt scanning, Allowed
-- tapOn:
-    id: account-receipt-scanning
-- tapOn: Withdraw permission
-- extendedWaitUntil:
-    visible: Receipt scanning, Asks first
-    timeout: 5000
-- scrollUntilVisible:
-    element: Done
-    direction: UP
-    timeout: 20000
-- tapOn: Done
-- extendedWaitUntil:
-    notVisible:
-      id: account-sheet
-    timeout: 10000
-- runFlow: subflows/scan-receipt-open.yaml
-- extendedWaitUntil:
-    visible:
-      id: scan-consent
     timeout: 10000

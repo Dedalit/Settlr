@@ -23,11 +23,7 @@ export interface ApiClientOptions {
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-  /**
-   * Sent as JSON, or as multipart/form-data when it's a FormData (fetch then sets the Content-Type
-   * itself, with the boundary). A retry after a 401 sends the same FormData again, so its files
-   * must still be readable then.
-   */
+  /** Sent as JSON. */
   body?: unknown;
   headers?: Record<string, string>;
   /** Cancels the request (TanStack Query passes one to every query). */
@@ -70,8 +66,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       ...request.headers,
     };
     if (token) headers.Authorization = `Bearer ${token}`;
-    const body = encodeBody(request.body);
-    if (typeof body === 'string') headers['Content-Type'] = 'application/json';
+    const body = request.body === undefined ? undefined : JSON.stringify(request.body);
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     const controller = new AbortController();
     let timedOut = false;
@@ -146,11 +142,6 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     patch: (path, body, opts) => request(path, { ...opts, method: 'PATCH', body }),
     delete: (path, opts) => request(path, { ...opts, method: 'DELETE' }),
   };
-}
-
-function encodeBody(body: unknown): string | FormData | undefined {
-  if (body === undefined || body instanceof FormData) return body;
-  return JSON.stringify(body);
 }
 
 function clientError(code: ErrorCode, cause: unknown): ApiError {

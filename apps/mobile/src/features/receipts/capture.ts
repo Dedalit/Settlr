@@ -5,8 +5,8 @@ import { AppState, Platform } from 'react-native';
 export type CaptureSource = 'camera' | 'library';
 
 export type CaptureResult =
-  /** `files` is everything that was written, `uri` included; the caller deletes them. */
-  | { kind: 'photo'; uri: string; files: string[] }
+  /** The pages of one receipt, in order. The caller deletes the files. */
+  | { kind: 'photos'; files: string[] }
   /** The person closed the scanner or the photo picker. */
   | { kind: 'cancelled' }
   | { kind: 'camera-denied' }
@@ -33,11 +33,9 @@ export function captureReceipt(source: CaptureSource): Promise<CaptureResult> {
 async function scanWithCamera(): Promise<CaptureResult> {
   try {
     if (!(await cameraAllowed())) return { kind: 'camera-denied' };
-    // JPEG instead of PNG (quality below 1), one page where the scanner supports a limit (Android).
-    const { pages } = await loadScanner()({ quality: 0.9, maxNumDocuments: 1 });
-    const files = pages.map((page) => page.uri);
-    const [uri] = files;
-    return uri ? { kind: 'photo', uri, files } : { kind: 'cancelled' };
+    // JPEG instead of PNG (quality below 1): much smaller, and it reads just as well.
+    const { pages } = await loadScanner()({ quality: 0.9 });
+    return photos(pages);
   } catch (error) {
     if (isCancellation(error)) return { kind: 'cancelled' };
     await delay(SCANNER_CLOSE_MS);
@@ -48,13 +46,14 @@ async function scanWithCamera(): Promise<CaptureResult> {
 async function pickPhoto(): Promise<CaptureResult> {
   try {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
-    if (result.canceled) return { kind: 'cancelled' };
-    const files = result.assets.map((asset) => asset.uri);
-    const [uri] = files;
-    return uri ? { kind: 'photo', uri, files } : { kind: 'cancelled' };
+    return photos(result.canceled ? [] : result.assets);
   } catch {
     return { kind: 'failed' };
   }
+}
+
+function photos(pages: readonly { uri: string }[]): CaptureResult {
+  return pages.length > 0 ? { kind: 'photos', files: pages.map((page) => page.uri) } : { kind: 'cancelled' };
 }
 
 /**

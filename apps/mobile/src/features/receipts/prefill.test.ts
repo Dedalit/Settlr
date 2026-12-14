@@ -1,3 +1,4 @@
+import type { ParsedReceipt } from './parse/parse-receipt';
 import {
   EMPTY_DRAFT,
   type ReceiptPrefill,
@@ -8,84 +9,57 @@ import {
   prefillConflicts,
   toPrefill,
 } from './prefill';
-import type { ReceiptScanResponse, ScannedReceipt } from './scan-types';
 
 const TODAY = '2026-12-11';
 
-function scan(receipt: Partial<ScannedReceipt> = {}, warnings: string[] = [], pages = 1) {
-  const response: ReceiptScanResponse = {
-    success: true,
-    receipt: {
-      description: 'Trattoria Roma',
-      total: 42.5,
-      currency: 'EUR',
-      date: TODAY,
-      category: 'food',
-      ...receipt,
-    },
-    warnings,
-  };
-  return toPrefill(response, pages, TODAY);
+function prefill(receipt: Partial<ParsedReceipt> = {}) {
+  return toPrefill(
+    { description: 'Trattoria Roma', total: 4250, currency: 'EUR', date: TODAY, category: 'food', warnings: [], ...receipt },
+    TODAY,
+  );
 }
 
 describe('toPrefill', () => {
-  it('fills in description, amount in cents and category', () => {
-    expect(scan()).toEqual({ description: 'Trattoria Roma', total: 4250, category: 'food', notes: [] });
+  it('fills in description, amount and category', () => {
+    expect(prefill()).toEqual({ description: 'Trattoria Roma', total: 4250, category: 'food', notes: [] });
   });
 
-  it('turns euros into cents exactly', () => {
-    expect(scan({ total: 1.1 })?.total).toBe(110);
-    expect(scan({ total: 0.29 })?.total).toBe(29);
-    expect(scan({ total: 100_000 })?.total).toBe(10_000_000);
+  it('leaves out what was not found, and says what', () => {
+    expect(prefill({ description: null, category: null })).toEqual({
+      description: null, total: 4250, category: null, notes: [{ kind: 'missing', fields: ['description', 'category'] }],
+    });
+    expect(prefill({ total: null })?.notes).toEqual([{ kind: 'missing', fields: ['total'] }]);
   });
 
-  it('leaves out what could not be read', () => {
-    expect(scan({ description: null, category: null })).toMatchObject({ description: null, total: 4250, category: null });
-    expect(scan({ total: null }, ['total_missing'])).toMatchObject({ total: null, notes: [{ kind: 'total-missing' }] });
+  it('says why the amount is empty', () => {
+    expect(prefill({ total: null, warnings: ['total-unclear'] })?.notes).toEqual([{ kind: 'total-unclear' }]);
+    expect(prefill({ total: null, warnings: ['refund'], category: null })?.notes).toEqual([
+      { kind: 'refund' },
+      { kind: 'missing', fields: ['category'] },
+    ]);
   });
 
   it('never fills in an amount that is not in euros', () => {
-    expect(scan({ total: 23.5, currency: 'USD' }, ['currency_not_eur'])).toMatchObject({
-      description: 'Trattoria Roma',
-      total: null,
-      notes: [{ kind: 'not-euros', currency: 'USD', total: 23.5 }],
+    expect(prefill({ total: 2350, currency: 'USD' })).toEqual({
+      description: 'Trattoria Roma', total: null, category: 'food', notes: [{ kind: 'not-euros', currency: 'USD', total: 2350 }],
     });
-    // The currency alone is enough, and so is the warning alone.
-    expect(scan({ currency: 'usd' })).toMatchObject({ total: null, notes: [{ kind: 'not-euros', currency: 'USD' }] });
-    expect(scan({ currency: null }, ['currency_not_eur'])).toMatchObject({
-      total: null,
-      notes: [{ kind: 'not-euros', currency: null }],
-    });
+    expect(prefill({ total: null, currency: '$', warnings: ['total-unclear'] })?.notes).toEqual([
+      { kind: 'not-euros', currency: '$', total: null },
+    ]);
   });
 
   it('asks to check the currency when the receipt shows none', () => {
-    expect(scan({ currency: null })).toMatchObject({ total: 4250, notes: [{ kind: 'currency-unknown' }] });
+    expect(prefill({ currency: null })).toMatchObject({ total: 4250, notes: [{ kind: 'currency-unknown' }] });
+    expect(prefill({ currency: null, total: null })?.notes).toEqual([{ kind: 'missing', fields: ['total'] }]);
   });
 
-  it('mentions pages that were not read and dates that are not used', () => {
-    expect(scan({}, [], 3)?.notes).toEqual([{ kind: 'extra-pages', pages: 3 }]);
-    expect(scan({ date: '2026-12-03' })?.notes).toEqual([{ kind: 'other-date', date: '2026-12-03' }]);
-    expect(scan({ date: null }, ['date_ignored'])?.notes).toEqual([{ kind: 'date-ignored' }]);
-    expect(scan({ date: null })?.notes).toEqual([]);
+  it('mentions another day than today', () => {
+    expect(prefill({ date: '2026-12-03' })?.notes).toEqual([{ kind: 'other-date', date: '2026-12-03' }]);
+    expect(prefill({ date: null })?.notes).toEqual([]);
   });
 
-  it('ignores warnings and categories it does not know', () => {
-    expect(scan({ category: 'pets' as never }, ['something_new'])).toEqual({
-      description: 'Trattoria Roma',
-      total: 4250,
-      category: null,
-      notes: [],
-    });
-  });
-
-  it.each([0, -5, Number.NaN, '12', 1e12])('does not use %p as an amount', (total) => {
-    expect(scan({ total: total as number })).toMatchObject({ total: null, notes: [{ kind: 'total-missing' }] });
-  });
-
-  it('is null for an answer without a receipt', () => {
-    expect(toPrefill(undefined as never, 1, TODAY)).toBeNull();
-    expect(toPrefill({ success: true } as never, 1, TODAY)).toBeNull();
-    expect(toPrefill({ success: true, receipt: 'x', warnings: [] } as never, 1, TODAY)).toBeNull();
+  it('is null when there is nothing to fill in', () => {
+    expect(prefill({ description: null, total: null, category: null })).toBeNull();
   });
 });
 
@@ -158,25 +132,31 @@ describe('putting it in the form', () => {
 });
 
 describe('noteText', () => {
-  it('names the foreign amount with its currency code', () => {
-    const text = noteText({ kind: 'not-euros', currency: 'USD', total: 23.5 }, 'en-US').replace(/\u00a0/g, ' ');
-    expect(text).toBe('It says USD 23.50. Settlr only handles euros, so enter the amount in euros.');
+  const text = (note: Parameters<typeof noteText>[0], locale = 'en-US') => noteText(note, locale).replace(/\u00a0/g, ' ');
+
+  it('names the foreign amount with its currency', () => {
+    const rest = 'Settlr only handles euros, so enter the amount in euros.';
+    expect(text({ kind: 'not-euros', currency: 'USD', total: 2350 })).toBe(`It says USD 23.50. ${rest}`);
+    expect(text({ kind: 'not-euros', currency: '$', total: 2350 })).toBe(`It says $23.50. ${rest}`);
+    expect(text({ kind: 'not-euros', currency: 'kr', total: 2350 })).toBe(`It says 23.50 kr. ${rest}`);
+    expect(text({ kind: 'not-euros', currency: 'GBP', total: null })).toBe(`It's in GBP. ${rest}`);
   });
 
-  it('works without the amount or the currency, and with an odd currency', () => {
-    expect(noteText({ kind: 'not-euros', currency: 'GBP', total: null }, 'en-US')).toContain("It's in GBP.");
-    expect(noteText({ kind: 'not-euros', currency: null, total: 5 }, 'en-US')).toBe(
-      'Settlr only handles euros, so enter the amount in euros.',
+  it('says what was not found', () => {
+    expect(text({ kind: 'missing', fields: ['total'] })).toBe("Couldn't find the amount. Fill it in yourself.");
+    expect(text({ kind: 'missing', fields: ['total', 'category'] })).toBe(
+      "Couldn't find the amount or the category. Fill them in yourself.",
     );
-    expect(noteText({ kind: 'not-euros', currency: '??', total: 5 }, 'en-US')).toContain('?? 5');
+    expect(text({ kind: 'missing', fields: ['description', 'total', 'category'] })).toBe(
+      "Couldn't find the shop's name, the amount or the category. Fill them in yourself.",
+    );
   });
 
   it('puts every other note in words', () => {
-    expect(noteText({ kind: 'total-missing' }, 'en-US')).toContain('Enter the amount yourself');
-    expect(noteText({ kind: 'currency-unknown' }, 'en-US')).toContain('Check that the amount is in euros');
-    expect(noteText({ kind: 'date-ignored' }, 'en-US')).toContain("today's date");
-    expect(noteText({ kind: 'other-date', date: '2026-12-03' }, 'en-GB')).toContain('3 December 2026');
-    expect(noteText({ kind: 'extra-pages', pages: 3 }, 'en-US')).toBe('You scanned 3 pages. Only the first one was read.');
+    expect(text({ kind: 'total-unclear' })).toContain('Enter it yourself');
+    expect(text({ kind: 'refund' })).toContain('refund');
+    expect(text({ kind: 'currency-unknown' })).toContain('Check that the amount is in euros');
+    expect(text({ kind: 'other-date', date: '2026-12-03' }, 'en-GB')).toContain('3 December 2026');
   });
 });
 

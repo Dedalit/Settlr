@@ -9,8 +9,8 @@ export interface CategoryOption {
   android: MaterialSymbolName;
 }
 
-// The categories of the website (RECEIPT_CATEGORIES in src/lib/receipts.ts, typed as
-// ExpenseCategory in the shared API types). The check below fails to compile if one is missing.
+// The categories of the website (ExpenseCategory in the shared API types). The check below fails to
+// compile if one is missing.
 const LIST = [
   { value: 'food', label: 'Food & drink', ios: 'fork.knife', android: 'restaurant' },
   { value: 'groceries', label: 'Groceries', ios: 'cart', android: 'shopping_cart' },

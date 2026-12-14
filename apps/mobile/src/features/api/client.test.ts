@@ -89,63 +89,6 @@ describe('createApiClient', () => {
     expect(header(calls[0], 'Content-Type')).toBe('application/json');
   });
 
-  describe('with a FormData body', () => {
-    function photoForm() {
-      const form = new FormData();
-      form.append('image', 'photo');
-      return form;
-    }
-
-    it('sends it as it is, with the usual headers but no Content-Type', async () => {
-      const { fetch, calls } = fakeFetch(() => jsonResponse(200, { success: true }));
-      const { client } = setup({ fetch });
-      const form = photoForm();
-
-      await client.post('/api/receipts/scan', form);
-
-      expect(calls[0]!.init.method).toBe('POST');
-      expect(calls[0]!.init.body).toBe(form);
-      expect(header(calls[0], 'Content-Type')).toBeUndefined();
-      expect(header(calls[0], 'Authorization')).toBe('Bearer token-1');
-      expect(header(calls[0], 'X-Settlr-App-Version')).toBe('1.2.3');
-      expect(header(calls[0], 'X-Settlr-Platform')).toBe('ios');
-    });
-
-    it('sends it again, with the new token, after a 401', async () => {
-      const { fetch, calls } = fakeFetch(
-        () => jsonResponse(401, { success: false, code: 'unauthorized', message: 'Expired' }),
-        () => jsonResponse(200, { success: true }),
-      );
-      const { client, refreshSession } = setup({ fetch });
-      const form = photoForm();
-
-      await client.post('/api/receipts/scan', form);
-
-      expect(refreshSession).toHaveBeenCalledTimes(1);
-      expect(calls.map((call) => call.init.body)).toEqual([form, form]);
-      expect(calls[1]!.init.body).toBe(form);
-      expect(header(calls[1], 'Content-Type')).toBeUndefined();
-      expect(header(calls[1], 'Authorization')).toBe('Bearer token-2');
-    });
-
-    it('can have its own timeout and be cancelled', async () => {
-      const { fetch } = fakeFetch(
-        ({ init }) => hangUntilAborted(init),
-        ({ init }) => hangUntilAborted(init),
-      );
-      const { client } = setup({ fetch, timeoutMs: 60_000 });
-      await expect(catchError(client.post('/api/receipts/scan', photoForm(), { timeoutMs: 20 }))).resolves.toMatchObject({
-        code: 'timeout',
-      });
-
-      const controller = new AbortController();
-      const result = catchError(client.post('/api/receipts/scan', photoForm(), { signal: controller.signal }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      controller.abort();
-      await expect(result).resolves.toMatchObject({ code: 'aborted' });
-    });
-  });
-
   it('sends no Authorization header when signed out', async () => {
     const { fetch, calls } = fakeFetch(() => jsonResponse(200, { ok: 1 }));
     const { client, setToken } = setup({ fetch });

@@ -1,23 +1,27 @@
 import type { ExpenseCategory } from '@settlr/api-types';
 
-import { categoryLabel, categoryOption } from '@/features/expenses/categories';
-import { type Cents, MAX_CENTS, eurosToCents } from '@/features/money/money';
+import { categoryLabel } from '@/features/expenses/categories';
+import { type Cents, centsToEuros } from '@/features/money/money';
 
-import type { ReceiptScanResponse } from './scan-types';
+import type { ParsedReceipt } from './parse/parse-receipt';
 
 /** Something about the receipt the person should know, shown in words. */
 export type ReceiptNote =
-  /** Not in euros: the amount is left empty, never filled in as if it were euros. */
-  | { kind: 'not-euros'; currency: string | null; total: number | null }
+  /**
+   * Not in euros: the amount is left empty, never filled in as if it were euros. `currency` is a
+   * code, or the printed sign when that can be several currencies ("$").
+   */
+  | { kind: 'not-euros'; currency: string; total: Cents | null }
   | { kind: 'currency-unknown' }
-  | { kind: 'total-missing' }
-  | { kind: 'date-ignored' }
+  /** More than one amount could be the total, or it couldn't be read with certainty. */
+  | { kind: 'total-unclear' }
+  | { kind: 'refund' }
+  /** These aren't on the receipt or couldn't be read. */
+  | { kind: 'missing'; fields: DraftField[] }
   /** Settlr dates an expense when it's added. */
-  | { kind: 'other-date'; date: string }
-  /** Several pages were scanned and only the first one was read. */
-  | { kind: 'extra-pages'; pages: number };
+  | { kind: 'other-date'; date: string };
 
-/** What a receipt fills in. Null: couldn't be read, so it's left for the person. */
+/** What a receipt fills in. Null: not found or not certain, so it's left for the person. */
 export interface ReceiptPrefill {
   description: string | null;
   /** Always euros. */
@@ -40,35 +44,24 @@ export const EMPTY_DRAFT: ExpenseDraft = { description: '', total: null, unreada
 export type DraftField = 'description' | 'total' | 'category';
 const FIELDS: readonly DraftField[] = ['description', 'total', 'category'];
 
-/** The API's answer as a prefill, or null when the answer makes no sense. */
-export function toPrefill(response: ReceiptScanResponse, pages: number, today: string): ReceiptPrefill | null {
-  const receipt: unknown = (response as Partial<ReceiptScanResponse> | undefined)?.receipt;
-  if (typeof receipt !== 'object' || receipt === null) return null;
-  const { description, total, currency, date, category } = receipt as Record<string, unknown>;
-  const warnings: readonly unknown[] = Array.isArray(response.warnings) ? response.warnings : [];
-
-  const code = typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null;
-  const inEuros = code === null ? !warnings.includes('currency_not_eur') : code === 'EUR';
-  const read = typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : null;
-  const cents = read === null ? null : eurosToCents(read);
-  const amount = inEuros && cents !== null && cents > 0 && cents <= MAX_CENTS ? cents : null;
+/** What was read as a prefill, or null when there's nothing in it for the form. */
+export function toPrefill(receipt: ParsedReceipt, today: string): ReceiptPrefill | null {
+  const { description, total, currency, date, category, warnings } = receipt;
+  const foreign = currency !== null && currency !== 'EUR';
+  if (description === null && total === null && category === null) return null;
 
   const notes: ReceiptNote[] = [];
-  if (!inEuros) notes.push({ kind: 'not-euros', currency: code, total: read });
-  else if (amount === null) notes.push({ kind: 'total-missing' });
-  else if (code === null) notes.push({ kind: 'currency-unknown' });
-  if (pages > 1) notes.push({ kind: 'extra-pages', pages });
-  if (warnings.includes('date_ignored')) notes.push({ kind: 'date-ignored' });
-  else if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date !== today) {
-    notes.push({ kind: 'other-date', date });
-  }
+  if (foreign) notes.push({ kind: 'not-euros', currency, total });
+  else if (warnings.includes('refund')) notes.push({ kind: 'refund' });
+  else if (warnings.includes('total-unclear')) notes.push({ kind: 'total-unclear' });
+  const explained = notes.length > 0;
 
-  return {
-    description: (typeof description === 'string' && description.trim()) || null,
-    total: amount,
-    category: typeof category === 'string' ? (categoryOption(category)?.value as ExpenseCategory | undefined) ?? null : null,
-    notes,
-  };
+  const missing = FIELDS.filter((field) => receipt[field] === null && !(field === 'total' && explained));
+  if (missing.length > 0) notes.push({ kind: 'missing', fields: missing });
+  if (total !== null && currency === null) notes.push({ kind: 'currency-unknown' });
+  if (date !== null && date !== today) notes.push({ kind: 'other-date', date });
+
+  return { description, total: foreign ? null : total, category, notes };
 }
 
 /** Today on this device as YYYY-MM-DD. */
@@ -134,12 +127,13 @@ export function describeFields(
     .join('\n');
 }
 
-/** "USD 23.50": with the code, because "$" can be several currencies. */
-function foreignAmount(total: number, currency: string, locale: string): string {
+/** "USD 23.50": with the code, because "$" can be several currencies. "$23.50" if that's all there is. */
+function foreignAmount(total: Cents, currency: string, locale: string): string {
+  const amount = centsToEuros(total);
   try {
-    return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code' }).format(total);
+    return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
   } catch {
-    return `${currency} ${total}`;
+    return /[a-z]/i.test(currency) ? `${amount.toFixed(2)} ${currency}` : `${currency}${amount.toFixed(2)}`;
   }
 }
 
@@ -154,27 +148,32 @@ function longDate(date: string, locale: string): string {
   }
 }
 
+const FIELD_NAMES: Record<DraftField, string> = {
+  description: "the shop's name",
+  total: 'the amount',
+  category: 'the category',
+};
+
 /** A note in words. "not-euros" goes under a title that already says the receipt isn't in euros. */
 export function noteText(note: ReceiptNote, locale: string): string {
   switch (note.kind) {
     case 'not-euros': {
-      const amount =
-        note.currency === null
-          ? ''
-          : note.total === null
-            ? `It's in ${note.currency}. `
-            : `It says ${foreignAmount(note.total, note.currency, locale)}. `;
-      return `${amount}Settlr only handles euros, so enter the amount in euros.`;
+      const says =
+        note.total === null ? `It's in ${note.currency}.` : `It says ${foreignAmount(note.total, note.currency, locale)}.`;
+      return `${says} Settlr only handles euros, so enter the amount in euros.`;
     }
     case 'currency-unknown':
       return "The receipt doesn't show a currency. Check that the amount is in euros.";
-    case 'total-missing':
-      return "The total couldn't be read. Enter the amount yourself.";
-    case 'date-ignored':
-      return "The date on the receipt couldn't be used. The expense gets today's date.";
+    case 'total-unclear':
+      return "It isn't clear which amount is the total. Enter it yourself.";
+    case 'refund':
+      return 'This looks like a refund, so the amount is empty.';
+    case 'missing': {
+      const names = note.fields.map((field) => FIELD_NAMES[field]);
+      const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0];
+      return `Couldn't find ${list}. Fill ${names.length > 1 ? 'them' : 'it'} in yourself.`;
+    }
     case 'other-date':
       return `The receipt is from ${longDate(note.date, locale)}. The expense gets today's date.`;
-    case 'extra-pages':
-      return `You scanned ${note.pages} pages. Only the first one was read.`;
   }
 }

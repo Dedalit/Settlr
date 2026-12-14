@@ -39,11 +39,13 @@ src/
   screens/      screen components (written once for iOS and Android)
   features/     logic: api (client, errors, endpoints), auth, query, money, config, navigation,
                 groups (models in cents, wording, query hooks), expenses (split maths, hooks),
-                account (your user id), receipts (scanning), notifications,
+                account (your user id), receipts (scanning and parsing), notifications,
                 dates
   components/   UI kit; *.ios.tsx / *.android.tsx only where the native control differs
   widgets/      the iOS home screen widget (its logic is in features/widget)
   theme/        colours (iOS system colours, Material 3 on Android), type scale, navigation styling
+modules/        our own native modules (receipt-text), linked by prebuild
+scripts/        developer tools (receipt-eval)
 e2e/            Maestro flows (+ subflows/, scripts/)
 ```
 
@@ -67,21 +69,46 @@ e2e/            Maestro flows (+ subflows/, scripts/)
 "Scan receipt" in the "+" menu or in the Add expense form (`features/receipts`, `screens/receipts`). It all
 happens inside the add-expense sheet: iOS can't open the scanner while another sheet is still moving.
 
-1. Consent, before the first scan: photos go to Settlr and to Anthropic. Kept per account on this device
-   (`consent.ts`), withdrawn in the Account sheet, cleared when the account is deleted, not at sign-out.
-   Raise the version in its storage key when the text changes in substance. `session.ts` checks it again
-   right before every upload.
-2. `capture.ts`: the system document scanner (first page only), or the photo picker when there is no scanner
-   (simulator) or the person prefers it. `expo-document-scanner` throws at import without its native code, so
-   it's loaded on use. Only start a capture from a tap.
-3. `image.ts`: at most 1568 px, JPEG, under 5 MB, read into memory. The scanner's, picker's and resized files
-   are deleted before the upload starts; a retry sends the copy in memory.
-4. `prefill.ts`: the answer as a prefill. An amount that isn't in euros is never filled in, and what the
-   person typed is only replaced after asking. Nothing is saved until they do it.
+**Receipts are read on the device.** The photo is never uploaded, there's no AI service and no key, and it
+works offline (saving the expense needs a connection, as always). iOS only for now: `features/receipts/support.ts`
+is the one switch that hides it on Android.
 
-`session.ts` holds the steps without React, so every path (cancel, failure, late answers) is unit-tested.
-Multipart: pass a `FormData` as the body to the API client. Expo's fetch takes parts with a `bytes()` method,
-not React Native's `{ uri, name, type }`.
+1. `capture.ts`: the system document scanner (all pages, as one receipt), or the photo picker when there is no
+   scanner (simulator) or the person prefers it. `expo-document-scanner` throws at import without its native
+   code, so it's loaded on use. Only start a capture from a tap.
+2. `modules/receipt-text`: our own native module, around Apple's Vision. It returns pieces of text with their
+   corners and a confidence, and decides nothing. `RecognizeDocumentsRequest` reads the same text as
+   `RecognizeTextRequest`, but also tells how sure it is of each piece (the other one says 1.0 for misread
+   amounts too). Small pictures are enlarged first. Language detection is off because more
+   amounts were misread with it, and correction because it made no difference.
+3. `read-receipt.ts`: reads every page twice when the text fills only part of the photo, the second time only
+   that part. Vision shrinks large photos, so this is what makes a receipt on a table readable.
+4. `parse/`: plain TypeScript from text to `{ description, total, currency, date, category }`. `rows.ts` puts
+   labels and prices back on one row (tilted or curled paper), `labels.ts` says what a row is, `total.ts` picks
+   the total, `shops.ts` has the known chains and words.
+5. `prefill.ts`: what goes into the form and what is said about it. An amount that isn't in euros is never
+   filled in, and what the person typed is only replaced after asking. Nothing is saved until they do it.
+
+**A wrong total is much worse than none.** `total.ts` collects what confirms a total (what was paid, cash minus
+change, the items added up) and what contradicts it. Anything in doubt stays empty, with a line that says so.
+Keep it that way when adding a rule, and add a test with an invented receipt (`parse/test-receipt.ts`).
+
+`session.ts` holds the steps without React, so every path (cancel, failure, late answers) is unit-tested. The
+scanner's and picker's files are deleted as soon as they have been read, or aren't needed anymore.
+
+Hermes isn't Node: named groups don't work with `matchAll` there (`groups` is undefined), while the tests pass.
+Try new regular expressions in the app.
+
+### Measuring it with real receipts
+
+```bash
+pnpm receipt-eval                    # ~/Documents/settlr-receipts, or give a folder
+pnpm receipt-eval <folder> --rows    # also prints the text as it was read
+```
+
+Runs on a Mac, with the app's own Swift file and parser. With an `expected.json` in the folder it counts per
+field what was right, empty and wrong (the format is at the top of `scripts/receipt-eval/run.mjs`). Results only go
+to the terminal: never put real receipts, or text from them, in this public repository.
 
 ## Home screen widget (iOS)
 
@@ -153,6 +180,7 @@ maestro --device <id> test e2e/friends.yaml        -e EMAIL=u5@example.test -e P
 maestro --device <id> test e2e/friend-expense.yaml -e EMAIL=u5@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/settle-up.yaml      -e EMAIL=u10@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/invite.yaml         -e EMAIL=u9@example.test -e PASSWORD='Password123!'
+e2e/scripts/add-receipt-photos.sh <id>               # before each of the two scan flows
 maestro --device <id> test e2e/scan-receipt.yaml      -e EMAIL=u9@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/scan-receipt-form.yaml -e EMAIL=u10@example.test -e PASSWORD='Password123!'
 maestro --device <id> test e2e/notifications.yaml  -e EMAIL=u5@example.test -e PASSWORD='Password123!'
@@ -175,10 +203,9 @@ more. A flow's own `env:` block would win over `-e`, so defaults are set with `e
 Marino", joins as her and both leave (`-e FRIEND= FRIEND_EMAIL=`). `account.yaml` signs up a new
 account, renames it, changes its password and deletes it.
 
-`scan-receipt.yaml` refuses and then gives the consent, picks the newest photo, and saves the prefilled
-expense in the first group. `scan-receipt-form.yaml` scans over typed values and withdraws the consent. The
-local backend reads every photo as the same receipt (Trattoria Roma, €42.50) and allows 5 scans a minute per
-account. Maestro can't see the system photo picker, so the photo is tapped by its position.
+`scan-receipt.yaml` picks a photo without a receipt and then one with (the two newest photos, both invented),
+and saves the prefilled expense in the first group. `scan-receipt-form.yaml` scans over typed values. The
+simulator reads the photo itself. Maestro can't see the system photo picker, so photos are tapped by position.
 
 `notifications.yaml` adds two €2 expenses with the account's first friend: the question about notifications
 comes after the first one and, after "Not now", not after the second. Then the Account row, and `settlr://`

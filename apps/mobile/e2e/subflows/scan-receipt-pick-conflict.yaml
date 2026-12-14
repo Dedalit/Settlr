@@ -1,5 +1,5 @@
-# Like scan-receipt-pick.yaml, for a form that already has other values: ends with the question
-# whether to replace them.
+# Like scan-receipt-pick.yaml with the newest photo, for a form that already has other values: ends
+# with the question whether to replace them.
 appId: com.dedalit.settlr
 ---
 - repeat:
@@ -16,9 +16,9 @@ appId: com.dedalit.settlr
           timeout: 5000
           optional: true
       - tapOn:
-          point: 16%,25%
+          point: 16%,21%
       - extendedWaitUntil:
           visible: Replace what you entered\?
-          timeout: 20000
+          timeout: 45000
           optional: true
 - assertVisible: Replace what you entered\?

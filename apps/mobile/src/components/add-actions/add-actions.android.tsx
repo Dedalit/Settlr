@@ -6,11 +6,10 @@ import SyncAlt from '@expo/material-symbols/sync_alt.xml';
 import { useRouter } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { useIsOnline } from '@/features/query/query-client';
 import { useTheme } from '@/theme';
 
 import { Menu } from '../menu';
-import { ADD_ACTIONS, type AddAction, type AddActionsProps } from './actions';
+import { ADD_ACTIONS, ADD_HINT, type AddAction, type AddActionsProps } from './actions';
 
 const ANDROID_ICONS: Record<AddAction['id'], number> = {
   'add-expense': ReceiptLong,
@@ -27,20 +26,11 @@ const ANDROID_ICONS: Record<AddAction['id'], number> = {
 export function AddActions({ extraActions = [] }: AddActionsProps) {
   const router = useRouter();
   const { colors } = useTheme();
-  const online = useIsOnline();
   const actions = [...ADD_ACTIONS, ...extraActions];
   return (
     <View style={styles.anchor} pointerEvents="box-none">
       <Menu
-        items={actions.map((action) => {
-          const unavailable = !online && action.needsConnection;
-          return {
-            id: action.id,
-            title: unavailable ? `${action.title} (offline)` : action.title,
-            androidIcon: ANDROID_ICONS[action.id],
-            disabled: unavailable,
-          };
-        })}
+        items={actions.map(({ id, title }) => ({ id, title, androidIcon: ANDROID_ICONS[id] }))}
         onSelect={(id) => {
           const action = actions.find((item) => item.id === id);
           if (action) router.push(action.href);
@@ -51,7 +41,7 @@ export function AddActions({ extraActions = [] }: AddActionsProps) {
           accessible
           accessibilityRole="button"
           accessibilityLabel="Add"
-          accessibilityHint="Add an expense, scan a receipt or settle up"
+          accessibilityHint={ADD_HINT}
         >
           {/* A drawn plus: crisp at any size and no icon font needed. */}
           <View style={[styles.bar, { backgroundColor: colors.onButtonFill }]} />

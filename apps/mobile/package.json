@@ -11,7 +11,8 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "doctor": "npx expo-doctor"
+    "doctor": "npx expo-doctor",
+    "receipt-eval": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/receipt-eval/run.mjs"
   },
   "dependencies": {
     "@expo/material-symbols": "^0.1.1",
@@ -28,7 +29,6 @@
     "expo-file-system": "~58.0.17",
     "expo-font": "~58.0.12",
     "expo-image": "~58.0.19",
-    "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.17",

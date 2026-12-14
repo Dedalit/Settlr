@@ -32,15 +32,14 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
 }
 
 describe('the scanner', () => {
-  it('returns the first page and lists all of them', async () => {
+  it('returns all pages', async () => {
     mockScanDocument.mockResolvedValue({ pages: [{ uri: 'file:///a.jpg' }, { uri: 'file:///b.jpg' }] });
     await expect(captureReceipt('camera')).resolves.toEqual({
-      kind: 'photo',
-      uri: 'file:///a.jpg',
+      kind: 'photos',
       files: ['file:///a.jpg', 'file:///b.jpg'],
     });
-    // JPEG, one page, no base64, PDF or gallery import.
-    expect(mockScanDocument).toHaveBeenCalledWith({ quality: 0.9, maxNumDocuments: 1 });
+    // JPEG, no base64, PDF or gallery import.
+    expect(mockScanDocument).toHaveBeenCalledWith({ quality: 0.9 });
   });
 
   it.each(['User cancelled the scan.', 'User cancelled the scan (resultCode=0).'])('"%s" is silent', async (message) => {
@@ -79,7 +78,7 @@ describe('camera permission', () => {
     const result = captureReceipt('camera');
     await jest.advanceTimersByTimeAsync(200);
     expect(mockScanDocument).not.toHaveBeenCalled();
-    await expect(settle(result)).resolves.toMatchObject({ kind: 'photo' });
+    await expect(settle(result)).resolves.toMatchObject({ kind: 'photos' });
   });
 
   it('waits until the app is active again, but not forever', async () => {
@@ -92,7 +91,7 @@ describe('camera permission', () => {
     const result = captureReceipt('camera');
     await jest.advanceTimersByTimeAsync(1900);
     expect(mockScanDocument).not.toHaveBeenCalled();
-    await expect(settle(result)).resolves.toMatchObject({ kind: 'photo' });
+    await expect(settle(result)).resolves.toMatchObject({ kind: 'photos' });
     expect(remove).toHaveBeenCalled();
   });
 
@@ -111,7 +110,7 @@ describe('camera permission', () => {
   it("isn't needed on Android", async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     mockScanDocument.mockResolvedValue({ pages: [{ uri: 'file:///a.jpg' }] });
-    await expect(captureReceipt('camera')).resolves.toMatchObject({ kind: 'photo' });
+    await expect(captureReceipt('camera')).resolves.toMatchObject({ kind: 'photos' });
     expect(mockGetPermission).not.toHaveBeenCalled();
   });
 });
@@ -120,8 +119,7 @@ describe('the photo picker', () => {
   it('returns the chosen photo without asking for a permission', async () => {
     mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///p.heic' }] });
     await expect(captureReceipt('library')).resolves.toEqual({
-      kind: 'photo',
-      uri: 'file:///p.heic',
+      kind: 'photos',
       files: ['file:///p.heic'],
     });
     expect(mockLaunchLibrary).toHaveBeenCalledWith({ mediaTypes: ['images'] });
