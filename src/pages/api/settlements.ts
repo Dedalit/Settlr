@@ -21,7 +21,7 @@ interface RecordedPayment {
 
 // The settlements of the payment this person already recorded with this clientId, or none. Only the
 // first one carries the clientId; the others were written in the same transaction, so they have the
-// same author, people and created_at (see record_settlement() in supabase/drafts/settle_friend.sql).
+// same author, people and created_at (see record_settlement() in supabase/migrations/20261214133031_settle_friend.sql).
 async function findByClientId(supabase: SupabaseClient, me: number, clientId: string): Promise<RecordedPayment | null> {
   const { data: first } = await supabase
     .from("settlements")
