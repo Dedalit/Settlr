@@ -1,6 +1,6 @@
 -- Check group membership once per query instead of once per row.
 --
--- Not applied yet. Changes no data, grants or application code, and nothing in the code depends on it.
+-- Changes no data, grants or application code, and nothing in the code depends on it.
 --
 -- The read policies called is_group_member(group_id) for every row they looked at. Postgres can't use an
 -- index for that, so a query read the whole table, whoever asked: with 200,000 expenses on the platform,
@@ -16,9 +16,6 @@
 -- is_group_member(): that is one call per row written, and it sees the memberships of that very moment.
 -- Only someone leaving a group can notice a difference, in timing: the groups are looked up once, so a
 -- request already running when they leave, or the one they leave with, still treats them as a member.
---
--- Before applying: is_group_member() on the hosted project must have the same body as in
--- tools/local-backend/sql/schema.sql. This file compares the policies, not that function.
 
 -- 1. The caller's groups, empty for someone without a profile. Runs with the owner's rights, like
 --    is_group_member(): the policy on group_members uses it, and would otherwise call itself forever.
