@@ -193,6 +193,10 @@ links with the app running, closed and signed out. In all other flows that quest
   `import type` only (ESLint enforces it): type imports are erased, so Metro never bundles that file.
 - Money is whole cents (`features/money`); convert from/to the API's euros at the boundary.
 - Changes (mutations) are never retried automatically and are disabled offline (`useIsOnline`).
+- What the tabs show, and group and friend pages that aren't large, is saved on the device (`features/query/saved-data.ts`):
+  encrypted, for one person, one app version and at most 7 days. The next start shows it at once and refreshes it.
+  A new query is only saved when it's added to `savePolicy`. Forms that record money must not use restored data:
+  wrap their query in `withoutRestored`.
 - Accessibility: every control has a label; text scales with Dynamic Type / font size, so never fix heights;
   amounts are never shown by colour alone.
 

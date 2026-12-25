@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 
 import { deviceNotifications } from '@/features/notifications/device';
 import { queryClient } from '@/features/query/query-client';
+import { savedData } from '@/features/query/saved-data';
 import { balanceWidget } from '@/features/widget/balance-widget';
 
 import { clearEncryptedStorage } from './encrypted-storage';
@@ -46,10 +47,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     supabase.auth
       .getSession()
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (active) setSession(data.session);
+        // The splash screen stays until the saved data is there (or takes too long).
+        if (data.session) await savedData.start(data.session.user.id);
         // Nobody is signed in (an error only means it couldn't be checked, e.g. offline).
-        if (!data.session && !error) void deviceNotifications.sessionEnded();
+        else if (!error) {
+          void deviceNotifications.sessionEnded();
+          void savedData.end();
+        }
       })
       .finally(() => {
         if (active) setLoaded(true);
@@ -58,9 +64,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Don't call other supabase.auth methods inside this callback (it can deadlock).
     const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next);
+      if (next) void savedData.start(next.user.id);
       if (event === 'SIGNED_OUT') {
         void deviceNotifications.sessionEnded();
         balanceWidget.setPerson(null);
+        void savedData.end();
         queryClient.clear();
         setRecoveryPending(false);
       }
@@ -93,6 +101,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await deviceNotifications.signOut();
       await queryClient.cancelQueries();
       await endLocalSession(supabase.auth);
+      // Before the key is removed: a write under way would make a new one.
+      await savedData.end();
       // Clean up even if the server couldn't be reached (offline sign-out).
       await clearEncryptedStorage().catch(() => undefined);
       queryClient.clear();
