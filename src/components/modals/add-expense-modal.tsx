@@ -9,7 +9,7 @@ import { Segmented } from "@/components/modals/segmented"
 import { CheckCircle2, Circle, Receipt } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createSaveAttempt, saveOnce } from "@/lib/save-attempt"
-import { FULL_PERCENT, equalShares, percentageShares, splitEvenly } from "@/lib/split"
+import { FULL_PERCENT, type Share, equalShares, percentageShares, splitEvenly } from "@/lib/split"
 
 export interface MemberOption {
   id: number
@@ -28,9 +28,8 @@ interface AddExpenseModalProps {
   onCreated?: () => void
 }
 
-function round2(n: number) {
-  return Math.round(n * 100) / 100
-}
+const toCents = (typed: string) => Math.round((parseFloat(typed) || 0) * 100)
+const euros = (cents: number) => (cents / 100).toFixed(2)
 
 export function AddExpenseModal({ open, onClose, groupId, friendId, members, onCreated }: AddExpenseModalProps) {
   const [title, setTitle] = React.useState("")
@@ -79,23 +78,24 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
   const selectedMembers = members.filter((m) => splitMemberIds.has(m.id))
   const total = parseFloat(amount)
   const totalValid = !Number.isNaN(total) && total > 0
-  const totalCents = Math.round(total * 100)
+  const totalCents = toCents(amount)
 
-  // The shares that are sent, so the preview can't differ from them.
-  const equalSplit = split === "equal" && selectedMembers.length > 0 && totalValid
+  // What an equal split sends (so the preview can't differ from it), and what custom amounts start from.
+  const equalSplit = selectedMembers.length > 0 && totalValid
     ? equalShares(totalCents, selectedMembers.map((m) => m.id), payerId)
     : []
   const lowest = Math.min(...equalSplit.map((s) => s.cents))
   const highest = Math.max(...equalSplit.map((s) => s.cents))
-  const perPerson = equalSplit.length === 0
+  const perPerson = split !== "equal" || equalSplit.length === 0
     ? null
     : lowest === highest
-      ? `Each pays €${(lowest / 100).toFixed(2)}`
-      : `Each pays €${(lowest / 100).toFixed(2)} to €${(highest / 100).toFixed(2)}`
+      ? `Each pays €${euros(lowest)}`
+      : `Each pays €${euros(lowest)} to €${euros(highest)}`
 
   const customValue = (id: number) => {
     if (customAmounts[id] !== undefined) return customAmounts[id]
-    return splitMemberIds.size > 0 && totalValid ? round2(total / splitMemberIds.size).toFixed(2) : ""
+    const share = equalSplit.find((s) => s.userId === id)
+    return share ? euros(share.cents) : ""
   }
 
   // Until someone changes them, the percentages add up to exactly 100 (33.34, 33.33, 33.33).
@@ -108,17 +108,10 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
       basisPoints: Math.round((parseFloat(percentageValue(m.id)) || 0) * 100),
     }))
 
-  const buildSplits = (): { userId: number; amount: number }[] => {
-    if (!totalValid) return []
-    if (split !== "custom") {
-      const shares = split === "equal" ? equalSplit : percentageShares(totalCents, percentageEntries())
-      // A share of 0 isn't part of the expense.
-      return shares.filter((s) => s.cents > 0).map((s) => ({ userId: s.userId, amount: s.cents / 100 }))
-    }
-    return selectedMembers.map((m) => ({
-      userId: m.id,
-      amount: round2(parseFloat(customValue(m.id)) || 0),
-    }))
+  const buildShares = (): Share[] => {
+    if (split === "equal") return equalSplit
+    if (split === "percentage") return percentageShares(totalCents, percentageEntries())
+    return selectedMembers.map((m) => ({ userId: m.id, cents: toCents(customValue(m.id)) }))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -140,12 +133,14 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
       setError("Percentages must add up to 100%.")
       return
     }
-    const splits = buildSplits()
-    const sum = round2(splits.reduce((acc, s) => acc + s.amount, 0))
-    if (Math.abs(sum - total) > 0.01) {
-      setError("Split amounts must add up to the total.")
+    const shares = buildShares()
+    const missing = totalCents - shares.reduce((acc, s) => acc + s.cents, 0)
+    if (missing !== 0) {
+      setError(missing > 0 ? `€${euros(missing)} still to divide.` : `€${euros(-missing)} more than the total.`)
       return
     }
+    // A share of 0 isn't part of the expense.
+    const splits = shares.filter((s) => s.cents > 0).map((s) => ({ userId: s.userId, amount: s.cents / 100 }))
     if (payerId == null) {
       setError("Select who paid.")
       return
@@ -264,7 +259,7 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
                   <Input
                     type="number"
                     min="0"
-                    step={split === "percentage" ? "0.01" : undefined}
+                    step="0.01"
                     value={split === "custom" ? customValue(m.id) : percentageValue(m.id)}
                     onChange={(e) =>
                       split === "custom"
