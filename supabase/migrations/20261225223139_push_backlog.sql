@@ -1,7 +1,7 @@
 -- A large push queue can no longer stop all pushes.
 --
--- DRAFT. Not applied anywhere. Apply after push.sql. It can be applied before or after deploying the
--- Worker code of the same change: both versions of the code work with both versions of the function.
+-- Applied on 2026-12-25. Both versions of the Worker code of the same change work with both versions of
+-- the function.
 --
 -- The problem: claim_push_notifications() first settled every notification that won't be sent (read,
 -- older than a day, no devices) in one update without a limit. With enough of them (around a million)
