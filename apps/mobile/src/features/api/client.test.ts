@@ -232,6 +232,28 @@ describe('createApiClient', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('fails as offline, not as signed out, when the refresh can’t get through', async () => {
+    const { fetch, calls } = fakeFetch(() => jsonResponse(401, { success: false, code: 'unauthorized', message: 'x' }));
+    const refreshSession = async () => {
+      throw new ApiError('network', null, 'offline');
+    };
+    const { client } = setup({ fetch, refreshSession });
+
+    expect((await catchError(client.get('/api/friends'))).code).toBe('network');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('sends nothing when there is a session but no usable token', async () => {
+    const { fetch, calls } = fakeFetch();
+    const getAccessToken = async () => {
+      throw new ApiError('network', null, 'offline');
+    };
+    const { client } = setup({ fetch, getAccessToken });
+
+    expect((await catchError(client.post('/api/expenses', {}))).code).toBe('network');
+    expect(calls).toHaveLength(0);
+  });
+
   it('does not refresh when there was no token to begin with', async () => {
     const { fetch } = fakeFetch(() => jsonResponse(401, { success: false, code: 'unauthorized', message: 'x' }));
     const { client, refreshSession, setToken } = setup({ fetch });
