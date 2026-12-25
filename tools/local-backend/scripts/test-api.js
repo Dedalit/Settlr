@@ -824,7 +824,7 @@ try {
     assert.equal(await insert(b, row(g, b, a, 18.01)), "42501"); // the first one counts
     assert.equal(await insert(b, row(g, b, a, 18)), "ok"); // by the one who owes
     assert.equal(await insert(a, row(null, a, b, 10.01)), "42501");
-    assert.equal(await insert(a, row(null, a, b, 10)), "ok");
+    assert.equal(await insert(a, row(g2, a, b, 10)), "ok");
     assert.equal(await total(), n0 + 3);
   });
   await check("the function behind the balance check can't be called through the database API", async () => {
