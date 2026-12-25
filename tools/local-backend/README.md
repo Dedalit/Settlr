@@ -27,7 +27,7 @@ cd tools/local-backend
 pnpm bootstrap   # installs dependencies, downloads PostgREST, creates signing keys
 pnpm db:reset    # new database: schema, migrations, drafts, demo data
 pnpm start       # starts everything in the background
-pnpm test:api    # 86 end-to-end API checks
+pnpm test:api    # 91 end-to-end API checks
 pnpm stop
 ```
 
@@ -123,7 +123,7 @@ key acts as `service_role`; a publishable key on its own is an anonymous request
 | Request | Answer |
 |---|---|
 | Supabase `/auth/v1`, `/rest/v1` | the stand-in above |
-| Expo push (`exp.host`) | "ok"; nothing is delivered, `backend.log` shows each message |
+| Expo push (`exp.host`) | "ok"; nothing is delivered, `backend.log` shows each message (tests can change the answer with `state.answerExpo`) |
 | anything else | blocked (502) and logged |
 
 Not emulated: Storage (avatars), Realtime, Edge Functions.

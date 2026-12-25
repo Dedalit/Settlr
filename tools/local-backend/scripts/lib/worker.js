@@ -42,6 +42,8 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
     calls: [],
     expo: [],
     unexpected: [],
+    /** Set by a test (messages => Response, or nothing for the usual "ok") to make Expo slow or fail; throwing drops the connection. */
+    answerExpo: null,
     /** Set by a test to answer (or never answer) a Supabase request itself; return undefined to let it through. */
     fault: undefined,
   };
@@ -50,7 +52,9 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
     if (url.host === "exp.host") {
       const body = await request.json();
       const messages = Array.isArray(body) ? body : [body];
-      state.expo.push({ headers: Object.fromEntries(request.headers), body: messages });
+      state.expo.push({ at: Date.now(), headers: Object.fromEntries(request.headers), body: messages });
+      const custom = await state.answerExpo?.(messages);
+      if (custom) return custom;
       for (const m of messages) log(`push to ${m.to}: ${m.title ?? ""} | ${m.body ?? ""}`);
       return Response.json({ data: messages.map(() => ({ status: "ok", id: crypto.randomUUID() })) });
     }

@@ -1433,6 +1433,86 @@ try {
     assert.ok(state.expo.flatMap((c) => c.body).some((m) => /friend request/.test(m.body)));
   });
 
+  // Queues n notifications for one person with this many devices, and removes them all afterwards.
+  const withQueue = async ({ n, devices, person = other }, fn) => {
+    const kept = await q(`delete from push_tokens where user_id=$1 returning token, platform`, [person]);
+    await q(`insert into push_tokens(user_id, token, platform) select $1, 'ExponentPushToken[queue-' || i || ']', 'ios' from generate_series(1, $2::int) i`, [person, devices]);
+    const [{ last }] = await q(`select coalesce(max(id), 0)::bigint as last from notifications`);
+    await q(`insert into notifications(user_id, actor_id, type, payload) select $1, 1, 'friend_request', '{}' from generate_series(1, $2::int)`, [person, n]);
+    state.expo.length = state.calls.length = 0;
+    const count = async () => {
+      const rows = await q(`select push_state, count(*)::int n from notifications where id > $1 group by 1`, [last]);
+      return Object.fromEntries(rows.map((r) => [r.push_state, r.n]));
+    };
+    try {
+      await fn({ count, last });
+    } finally {
+      state.answerExpo = null;
+      await q(`delete from notifications where id > $1`, [last]);
+      await q(`delete from push_tokens where user_id=$1`, [person]);
+      for (const t of kept) await q(`insert into push_tokens(user_id, token, platform) values ($1, $2, $3)`, [person, t.token, t.platform]);
+    }
+  };
+  const sentOnce = () => {
+    const keys = state.expo.flatMap((c) => c.body).map((m) => `${m.to} ${m.data.notificationId}`);
+    assert.equal(new Set(keys).size, keys.length, "a push was sent twice");
+    return keys.length;
+  };
+  await check("an empty cron run is one request", async () => {
+    await q(`update notifications set push_state = 'skipped' where push_state in ('pending', 'sending')`);
+    state.calls.length = 0;
+    await H.scheduled();
+    assert.equal(state.calls.length, 1, state.calls.join());
+  });
+  await check("cron: 10 devices each stays under 50 requests and 600 messages a second, nothing twice", async () => {
+    await withQueue({ n: 300, devices: 10 }, async ({ count }) => {
+      await H.scheduled();
+      assert.ok(state.calls.length <= 48, `${state.calls.length} requests`);
+      assert.equal(sentOnce(), 2000);
+      assert.deepEqual(await count(), { sent: 200, pending: 100 });
+      for (const { at } of state.expo) {
+        const second = state.expo.filter((c) => c.at >= at && c.at < at + 1000).reduce((n, c) => n + c.body.length, 0);
+        assert.ok(second <= 600, `${second} messages in a second`);
+      }
+    });
+  });
+  await check("cron stops after one round when Expo is down, and the rest keeps its attempts", async () => {
+    await withQueue({ n: 300, devices: 1 }, async ({ count, last }) => {
+      state.answerExpo = () => Response.json({ errors: [{ code: "TOO_MANY_REQUESTS" }] }, { status: 429 });
+      await H.scheduled();
+      assert.equal(state.expo.length, 1);
+      assert.deepEqual(await count(), { pending: 300 });
+      const [{ n }] = await q(`select count(*)::int n from notifications where id > $1 and push_attempts = 1`, [last]);
+      assert.equal(n, 100);
+    });
+  });
+  await check("a request sends a small part of a backlog", async () => {
+    await withQueue({ n: 300, devices: 1 }, async ({ count }) => {
+      const r = await api("POST", "/api/expenses", { user: 1, body: { ...taxi, clientId: crypto.randomUUID() } });
+      assert.equal(r.status, 200);
+      await sleep(6000);
+      const pushCalls = state.calls.filter((c) => /exp\.host|push_notifications/.test(c)).length;
+      assert.ok(pushCalls <= 14, `${pushCalls} requests`);
+      assert.ok(sentOnce() <= 200);
+      assert.equal((await count()).sending, undefined);
+    });
+  });
+  await check("a claim settles at most 5,000 that can't be sent and never returns the others", async () => {
+    await withQueue({ n: 0, devices: 1 }, async ({ count, last }) => {
+      await q(`insert into notifications(user_id, actor_id, type, payload, read, created_at)
+        select $1, 1, 'friend_request', '{}', i % 2 = 0, case when i % 2 = 0 then now() else now() - interval '2 days' end from generate_series(1, 6000) i`, [other]);
+      await q(`insert into notifications(user_id, actor_id, type, payload, push_state, push_attempts, push_claimed_at)
+        values ($1, 1, 'friend_request', '{}', 'sending', 3, now() - interval '6 minutes')`, [other]);
+      const [{ id }] = await q(`insert into notifications(user_id, actor_id, type, payload) values ($1, 1, 'friend_request', '{}') returning id`, [other]);
+      const claim = async () => (await q(`select notification_id from claim_push_notifications(500)`)).map((r) => String(r.notification_id));
+      assert.deepEqual(await claim(), [String(id)]);
+      assert.deepEqual(await count(), { skipped: 5000, pending: 1000, sending: 2 });
+      assert.deepEqual(await claim(), []);
+      assert.deepEqual(await count(), { skipped: 6000, failed: 1, sending: 1 });
+      assert.equal((await q(`select push_attempts from notifications where id=$1 and id > $2`, [id, last]))[0].push_attempts, 1);
+    });
+  });
+
   // ---------- account deletion ----------
   const victim = members.find((m) => m !== 1 && m !== other) ?? 12;
   const groupBefore = await api("GET", `/api/groups/${gid}`, { user: 1 });
