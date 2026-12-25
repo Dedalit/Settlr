@@ -202,3 +202,9 @@ supabase-js handles sign-in, sign-up with a 6-digit email code, and password res
 Supabase email templates must contain `{{ .Token }}` for the codes to arrive. The session is encrypted with
 AES-256-GCM (key in SecureStore/Keychain) and stored in AsyncStorage. supabase-js is the only token refresher;
 the API client asks it to refresh once on a 401 and retries the request once.
+
+The app opens with the stored session, also when its token has expired and while offline; the refresh runs in
+the background. Requests wait up to 10 seconds for it and then fail like any request without a connection; they
+are never sent with an expired token. A refresh that can't get through (`src/features/auth/auth-fetch.ts`) is
+sent again until Supabase Auth answers, and right away when the connection or the app comes back. Only signing
+out, or Supabase refusing the session, ends it.

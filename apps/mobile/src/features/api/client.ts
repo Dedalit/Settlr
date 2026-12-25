@@ -8,11 +8,15 @@ export interface ApiClientOptions {
   baseUrl: string;
   appVersion: string;
   platform: string;
-  /** The current access token, or null when signed out. Must not refresh by itself. */
+  /**
+   * The current access token, or null when signed out. Rejects with an ApiError when there is a
+   * session but no usable token for it (e.g. offline): the request then fails with that error.
+   */
   getAccessToken: () => Promise<string | null>;
   /**
    * Refreshes the session (supabase-js does the actual refresh) and returns the new access
-   * token, or null when the session can't be refreshed.
+   * token, or null when the session can't be refreshed. Rejects with an ApiError when that isn't
+   * known because of the connection.
    */
   refreshSession: () => Promise<string | null>;
   /** Called when the API answers 426: this app version is no longer supported. */
@@ -53,7 +57,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     if (!refreshing) {
       refreshing = options
         .refreshSession()
-        .catch(() => null)
+        .catch((error: unknown) => {
+          if (error instanceof ApiError) throw error;
+          return null;
+        })
         .finally(() => {
           refreshing = null;
         });

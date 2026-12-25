@@ -1,4 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
+import { onlineManager } from '@tanstack/react-query';
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
@@ -8,7 +9,8 @@ import { balanceWidget } from '@/features/widget/balance-widget';
 
 import { clearEncryptedStorage } from './encrypted-storage';
 import { endLocalSession } from './end-session';
-import { supabase } from './supabase';
+import { accessTokens, authFetch, readStoredSession, supabase } from './supabase';
+import { watchSession } from './watch-session';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';
 
@@ -42,45 +44,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [recoveryPending, setRecoveryPending] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    supabase.auth
-      .getSession()
-      .then(({ data, error }) => {
-        if (active) setSession(data.session);
-        // Nobody is signed in (an error only means it couldn't be checked, e.g. offline).
-        if (!data.session && !error) void deviceNotifications.sessionEnded();
-      })
-      .finally(() => {
-        if (active) setLoaded(true);
-      });
+  useEffect(
+    () =>
+      watchSession({
+        auth: supabase.auth,
+        readStoredSession,
+        onSession: setSession,
+        onLoaded: () => setLoaded(true),
+        onNobody: () => void deviceNotifications.sessionEnded(),
+        onSignedOut: () => {
+          void deviceNotifications.sessionEnded();
+          balanceWidget.setPerson(null);
+          queryClient.clear();
+          setRecoveryPending(false);
+        },
+        onToken: () => {
+          // Loads again what failed because there was no token. Only that: with a wrong clock on the
+          // device every request refreshes the session, and refetching each time would never stop.
+          if (!accessTokens.takeMissed()) return;
+          void queryClient.invalidateQueries({
+            predicate: ({ state }) => state.status === 'error' || state.fetchFailureCount > 0,
+          });
+          void balanceWidget.refreshIfOld();
+        },
+      }),
+    [],
+  );
 
-    // Don't call other supabase.auth methods inside this callback (it can deadlock).
-    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
-      setSession(next);
-      if (event === 'SIGNED_OUT') {
-        void deviceNotifications.sessionEnded();
-        balanceWidget.setPerson(null);
-        queryClient.clear();
-        setRecoveryPending(false);
-      }
-    });
-
-    return () => {
-      active = false;
-      listener.subscription.unsubscribe();
-    };
-  }, []);
-
-  // Tokens refresh only while the app is in the foreground.
+  // Tokens refresh only while the app is in the foreground. A refresh that couldn't get through is
+  // sent again right away when the app or the connection comes back.
   useEffect(() => {
     if (AppState.currentState === 'active') supabase.auth.startAutoRefresh();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') supabase.auth.startAutoRefresh();
-      else supabase.auth.stopAutoRefresh();
+      if (state === 'active') {
+        authFetch.retryNow();
+        supabase.auth.startAutoRefresh();
+      } else supabase.auth.stopAutoRefresh();
+    });
+    const unsubscribe = onlineManager.subscribe((online) => {
+      if (online) authFetch.retryNow();
     });
     return () => {
       subscription.remove();
+      unsubscribe();
       supabase.auth.stopAutoRefresh();
     };
   }, []);
@@ -92,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // While the API still knows who this is: this device stops getting their notifications.
       await deviceNotifications.signOut();
       await queryClient.cancelQueries();
-      await endLocalSession(supabase.auth);
+      await authFetch.whileSigningOut(() => endLocalSession(supabase.auth));
       // Clean up even if the server couldn't be reached (offline sign-out).
       await clearEncryptedStorage().catch(() => undefined);
       queryClient.clear();
