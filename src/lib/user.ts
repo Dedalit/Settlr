@@ -41,6 +41,7 @@ export async function getServerUser({ user, supabase }: App.Locals) {
   return {
     name: displayName,
     email,
-    avatar: dbAvatar || text(metadata.avatar_url) || '/avatars/shadcn.jpg',
+    // Empty when there's no picture: AvatarImage then requests nothing and the fallback shows
+    avatar: dbAvatar || text(metadata.avatar_url),
   }
 }
