@@ -2,6 +2,10 @@ import type { ApiErrorBody } from '@settlr/api-types';
 
 import { ApiError, codeForStatus, messageFor, type ErrorCode } from './errors';
 
+/**
+ * How long a request may go without progress: until the headers arrive, and then between two
+ * pieces of the body. Not a limit on the total, so a slow download that keeps going can finish.
+ */
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface ApiClientOptions {
@@ -32,7 +36,15 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   /** Cancels the request (TanStack Query passes one to every query). */
   signal?: AbortSignal;
+  /** Longest wait without progress, see DEFAULT_TIMEOUT_MS. */
   timeoutMs?: number;
+}
+
+/** A response whose body has been read. */
+interface Answer {
+  status: number;
+  ok: boolean;
+  text: string;
 }
 
 export interface ApiClient {
@@ -61,7 +73,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     return refreshing;
   }
 
-  async function send(path: string, request: RequestOptions, token: string | null): Promise<Response> {
+  async function send(path: string, request: RequestOptions, token: string | null): Promise<Answer> {
     if (request.signal?.aborted) throw clientError('aborted', request.signal.reason);
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -75,20 +87,32 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     const controller = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, request.timeoutMs ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restartTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, request.timeoutMs ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    };
+    restartTimer();
     const abortFromCaller = () => controller.abort();
     request.signal?.addEventListener('abort', abortFromCaller);
 
     try {
-      return await doFetch(`${baseUrl}${path.startsWith('/') ? path : `/${path}`}`, {
+      const response = await doFetch(`${baseUrl}${path.startsWith('/') ? path : `/${path}`}`, {
         method: request.method ?? 'GET',
         headers,
         body,
         signal: controller.signal,
       });
+      restartTimer();
+      const text = await readText(response, restartTimer).catch((error: unknown) => {
+        // The status of a failed request says enough without its body.
+        if (response.ok || request.signal?.aborted) throw error;
+        return '';
+      });
+      return { status: response.status, ok: response.ok, text };
     } catch (error) {
       if (timedOut) throw clientError('timeout', error);
       if (controller.signal.aborted) throw clientError('aborted', error);
@@ -110,11 +134,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (next) response = await send(path, request, next);
     }
 
-    return readResponse<T>(response);
+    return readAnswer<T>(response);
   }
 
-  async function readResponse<T>(response: Response): Promise<T> {
-    const text = await response.text().catch(() => '');
+  function readAnswer<T>(response: Answer): T {
+    const { text } = response;
     let body: unknown = undefined;
     if (text) {
       try {
@@ -151,6 +175,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 function encodeBody(body: unknown): string | FormData | undefined {
   if (body === undefined || body instanceof FormData) return body;
   return JSON.stringify(body);
+}
+
+/** Reads the body, reporting every piece that arrives. */
+async function readText(response: Response, onProgress: () => void): Promise<string> {
+  // React Native's own fetch has no streams; it only answers once the whole body is there.
+  const reader = response.body?.getReader();
+  if (!reader) return response.text();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    onProgress();
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 function clientError(code: ErrorCode, cause: unknown): ApiError {
