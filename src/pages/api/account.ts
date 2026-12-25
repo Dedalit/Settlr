@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession } from "@/lib/database";
+import { dataOrThrow, getApiSession } from "@/lib/database";
 import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 
 // Deleting the account needs a sign-in from the last 10 minutes; delete_my_account() checks the same.
@@ -12,11 +12,12 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const { data: user } = await supabase
+  const result = await supabase
     .from("users")
     .select("id, full_name, username, avatar_url")
     .eq("id", me)
-    .single();
+    .maybeSingle();
+  const user = dataOrThrow("account", result);
 
   if (!user) {
     return jsonError(404, "not_found", "Not found");

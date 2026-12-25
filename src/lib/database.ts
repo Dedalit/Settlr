@@ -15,6 +15,16 @@ export function displayName(
   return user?.full_name || user?.username || fallback;
 }
 
+// The data of a query, or an exception (answered as a 500 by the middleware) when it failed. Without
+// this check a failed query has `data: null`, which reads as "nothing found".
+export function dataOrThrow<R extends { data: unknown; error: { message: string } | null }>(
+  what: string,
+  result: R
+): Extract<R, { error: null }>["data"] {
+  if (result.error) throw new Error(`${what} failed: ${result.error.message}`);
+  return result.data as Extract<R, { error: null }>["data"];
+}
+
 export interface ApiSession {
   supabase: SupabaseClient;
   // From the verified access token; `user.amr` says how and when the user signed in.
@@ -24,10 +34,13 @@ export interface ApiSession {
 }
 
 // Middleware has already verified the session (cookie or bearer token), so only the numeric
-// profile id is looked up here.
+// profile id is looked up here. null (answer 401) only when there is no profile or Supabase refuses the
+// token, e.g. because it just expired; a lookup that fails throws, so it doesn't look like signed out.
 export async function getApiSession({ user, supabase }: App.Locals): Promise<ApiSession | null> {
   if (!user || !supabase) return null;
-  const { data } = await supabase.from("users").select("id").eq("auth_id", user.id).single();
+  const result = await supabase.from("users").select("id").eq("auth_id", user.id).maybeSingle();
+  if (result.status === 401) return null;
+  const data = dataOrThrow("profile lookup", result);
   if (!data?.id) return null;
   return { supabase, user, me: data.id as number };
 }
@@ -35,11 +48,11 @@ export async function getApiSession({ user, supabase }: App.Locals): Promise<Api
 export async function getUsersByIds(supabase: SupabaseClient, ids: number[]): Promise<Map<number, UserRef>> {
   const map = new Map<number, UserRef>();
   if (ids.length === 0) return map;
-  const { data } = await supabase
+  const result = await supabase
     .from("users")
     .select("id, full_name, username, avatar_url")
     .in("id", ids);
-  for (const row of data ?? []) {
+  for (const row of dataOrThrow("users", result)) {
     map.set(row.id, {
       id: row.id,
       name: displayName(row),
@@ -50,25 +63,28 @@ export async function getUsersByIds(supabase: SupabaseClient, ids: number[]): Pr
 }
 
 export async function isGroupMember(supabase: SupabaseClient, groupId: number, userId: number): Promise<boolean> {
-  const { data } = await supabase
+  // Postgres would reject 1.5 with an error; there is no such group.
+  if (!Number.isSafeInteger(groupId)) return false;
+  const result = await supabase
     .from("group_members")
     .select("id")
     .eq("group_id", groupId)
     .eq("user_id", userId)
+    .limit(1)
     .maybeSingle();
-  return !!data;
+  return dataOrThrow("membership", result) !== null;
 }
 
 export async function getGroupMemberIds(supabase: SupabaseClient, groupId: number): Promise<number[]> {
-  const { data } = await supabase
+  const result = await supabase
     .from("group_members")
     .select("user_id")
     .eq("group_id", groupId);
-  return (data ?? []).map((r) => r.user_id).filter((id): id is number => id != null);
+  return dataOrThrow("group members", result).map((r) => r.user_id).filter((id): id is number => id != null);
 }
 
 export async function fetchGroupExpenses(supabase: SupabaseClient, groupId: number) {
-  const { data } = await supabase
+  const result = await supabase
     .from("expenses")
     .select(`
       id,
@@ -84,23 +100,23 @@ export async function fetchGroupExpenses(supabase: SupabaseClient, groupId: numb
     `)
     .eq("group_id", groupId)
     .order("created_at", { ascending: false });
-  return data ?? [];
+  return dataOrThrow("group expenses", result);
 }
 
 export async function fetchGroupSettlements(supabase: SupabaseClient, groupId: number) {
-  const { data } = await supabase
+  const result = await supabase
     .from("settlements")
     .select("*")
     .eq("group_id", groupId)
     .order("created_at", { ascending: false });
-  return data ?? [];
+  return dataOrThrow("group settlements", result);
 }
 
 // Names of the user's groups by id, and the expenses in those groups, newest first.
 export async function fetchUserExpenses(supabase: SupabaseClient, userId: number) {
   const groupIds = await getUserGroupIds(supabase, userId);
   if (groupIds.length === 0) return { groupNames: new Map<number, string>(), expenses: [] };
-  const [{ data: groups }, { data: expenses }] = await Promise.all([
+  const [groups, expenses] = await Promise.all([
     supabase.from("groups").select("id, group_name").in("id", groupIds),
     supabase
       .from("expenses")
@@ -109,8 +125,8 @@ export async function fetchUserExpenses(supabase: SupabaseClient, userId: number
       .order("created_at", { ascending: false }),
   ]);
   return {
-    groupNames: new Map<number, string>((groups ?? []).map((g) => [g.id, g.group_name])),
-    expenses: expenses ?? [],
+    groupNames: new Map<number, string>(dataOrThrow("groups", groups).map((g) => [g.id, g.group_name])),
+    expenses: dataOrThrow("expenses", expenses),
   };
 }
 
@@ -154,15 +170,14 @@ export interface SpendingSummary {
 }
 
 // Throws on failure: these are money figures, so an error must become a 500 and never look like a zero.
+// Sent as a GET (these functions only read), so a dropped connection is retried like any other read.
 // Undefined args are left out of the request, so the function's own defaults apply.
 async function callFunction<T>(
   supabase: SupabaseClient,
   name: string,
   args: Record<string, number | undefined> = {}
 ): Promise<T> {
-  const { data, error } = await supabase.rpc(name, args);
-  if (error) throw new Error(`${name} failed: ${error.message}`);
-  return data;
+  return dataOrThrow(name, await supabase.rpc(name, args, { get: true })) as T;
 }
 
 // The caller's balance with each person; positive means they owe the caller. Without a groupId it's
@@ -195,29 +210,29 @@ export function getSpendingSummary(supabase: SupabaseClient) {
 }
 
 export async function getUserGroupIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
-  const { data } = await supabase.from("group_members").select("group_id").eq("user_id", userId);
-  return (data ?? []).map((r) => r.group_id).filter((id): id is number => id != null);
+  const result = await supabase.from("group_members").select("group_id").eq("user_id", userId);
+  return dataOrThrow("groups of the user", result).map((r) => r.group_id).filter((id): id is number => id != null);
 }
 
 // The people the user is friends with right now (accepted friendships only).
 export async function getFriendIds(supabase: SupabaseClient, userId: number): Promise<number[]> {
-  const { data } = await supabase
+  const result = await supabase
     .from("friendships")
     .select("user_id_1, user_id_2")
     .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`)
     .eq("status", "accepted");
-  return (data ?? [])
+  return dataOrThrow("friends", result)
     .map((f) => (f.user_id_1 === userId ? f.user_id_2 : f.user_id_1))
     .filter((id): id is number => id != null);
 }
 
 export async function getUserName(supabase: SupabaseClient, userId: number): Promise<string> {
-  const { data } = await supabase
+  const result = await supabase
     .from("users")
     .select("full_name, username")
     .eq("id", userId)
-    .single();
-  return displayName(data);
+    .maybeSingle();
+  return displayName(dataOrThrow("user name", result));
 }
 
 // log an event to activity_log as the given actor
@@ -231,14 +246,15 @@ export async function logActivity(
   await logActivities(supabase, actorId, eventType, [{ groupId, payload }]);
 }
 
-// several events of the same type by the same actor, in one request
+// several events of the same type by the same actor, in one request. A failure is only logged: what the
+// entry is about has already been saved, so the request mustn't fail because of it.
 export async function logActivities(
   supabase: SupabaseClient,
   actorId: number,
   eventType: string,
   entries: { groupId: number | null; payload: Record<string, unknown> }[]
 ) {
-  await supabase.from("activity_log").insert(
+  const { error } = await supabase.from("activity_log").insert(
     entries.map(({ groupId, payload }) => ({
       actor_id: actorId,
       event_type: eventType,
@@ -246,4 +262,5 @@ export async function logActivities(
       payload,
     }))
   );
+  if (error) console.error(`activity_log ${eventType} failed:`, error.message);
 }

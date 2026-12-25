@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import {
+  dataOrThrow,
   getApiSession,
   isGroupMember,
   getGroupMemberIds,
@@ -28,18 +29,19 @@ export const GET: APIRoute = async ({ params, locals }) => {
     return jsonError(404, "not_found", "Not found");
   }
 
-  const [{ data: groupRow }, memberIds, expenses, settlementList, groupBalances, [summary]] = await Promise.all([
+  const [groupResult, memberIds, expenses, settlementList, groupBalances, [summary]] = await Promise.all([
     supabase
       .from("groups")
       .select("id, group_name, image_url, type, created_at, created_by")
       .eq("id", groupId)
-      .single(),
+      .maybeSingle(),
     getGroupMemberIds(supabase, groupId),
     fetchGroupExpenses(supabase, groupId),
     fetchGroupSettlements(supabase, groupId),
     getGroupBalances(supabase, groupId),
     getGroupSummaries(supabase, groupId),
   ]);
+  const groupRow = dataOrThrow("group", groupResult);
   if (!groupRow || !summary) {
     return jsonError(404, "not_found", "Not found");
   }
@@ -137,7 +139,10 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
     return jsonError(400, "validation_failed", "Group name is required");
   }
 
-  const { data: existing } = await supabase.from("groups").select("group_name").eq("id", groupId).single();
+  const existing = dataOrThrow(
+    "group",
+    await supabase.from("groups").select("group_name").eq("id", groupId).maybeSingle()
+  );
   if (!existing) {
     return jsonError(404, "not_found", "Not found");
   }

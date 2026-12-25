@@ -1,7 +1,7 @@
 // src/middleware.ts
 import { defineMiddleware } from "astro:middleware";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createClient, createTokenClient, verifyUser, type AuthUser, type VerifyResult } from "./lib/supabase";
+import { createClient, createTokenClient, supabaseDeadline, verifyUser, type AuthUser, type VerifyResult } from "./lib/supabase";
 import { MINIMUM_APP_VERSION } from "./lib/app-version";
 import { jsonError as apiError, type ApiErrorCode } from "./lib/http";
 
@@ -71,17 +71,21 @@ type AuthResult =
   | Extract<VerifyResult, { ok: false }>;
 
 // authorization: the Authorization header (null = use the cookies).
-async function authenticate(authorization: string | null, cookieClient: () => SupabaseClient): Promise<AuthResult> {
+async function authenticate(
+  authorization: string | null,
+  deadline: AbortSignal,
+  cookieClient: () => SupabaseClient
+): Promise<AuthResult> {
   let supabase: SupabaseClient;
   let token: string | undefined;
   if (authorization !== null) {
     token = bearerToken(authorization);
     if (!token) return { ok: false, reason: "invalid" };
-    supabase = createTokenClient(token);
+    supabase = createTokenClient(token, deadline);
   } else {
     supabase = cookieClient();
   }
-  const result = await verifyUser(supabase, token);
+  const result = await verifyUser(supabase, deadline, token);
   return result.ok ? { ...result, supabase } : result;
 }
 
@@ -104,7 +108,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Authorization header is judged on that header alone, never on cookies.
   // Never log the header or the token.
   const authorization = isApi ? request.headers.get("Authorization") : null;
-  const result = await authenticate(authorization, () => createClient({ request, cookies: context.cookies }));
+  const deadline = supabaseDeadline(request.method);
+  const result = await authenticate(authorization, deadline, () =>
+    createClient({ request, cookies: context.cookies, deadline })
+  );
 
   if (!result.ok) {
     if (isApi) {
@@ -124,7 +131,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.user = result.user;
   context.locals.supabase = result.supabase;
 
-  const response = await next();
+  let response: Response;
+  try {
+    response = await next();
+  } catch (error) {
+    // The helpers in lib/database.ts throw when a query fails; the API answers that with JSON too.
+    if (!isApi) throw error;
+    console.error(`${request.method} ${pathname}:`, error);
+    response = apiError(500, "server_error", "Something went wrong on our side. Try again in a moment.");
+  }
   for (const [name, value] of Object.entries(NO_STORE_HEADERS)) response.headers.set(name, value);
   return response;
 });

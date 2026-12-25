@@ -2,7 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getApiSession } from "@/lib/database";
+import { dataOrThrow, getApiSession } from "@/lib/database";
 import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 import { sendPushesInBackground } from "@/lib/push";
 
@@ -11,12 +11,12 @@ import { sendPushesInBackground } from "@/lib/push";
 async function findFriendship(supabase: SupabaseClient, rawId: string) {
   const id = Number(rawId);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
-  const { data } = await supabase
+  const result = await supabase
     .from("friendships")
     .select("id, user_id_1, user_id_2, status")
     .eq("id", id)
     .maybeSingle();
-  return data;
+  return dataOrThrow("friendship", result);
 }
 
 export const PATCH: APIRoute = async ({ params, request, locals }) => {

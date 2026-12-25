@@ -2,7 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from "astro";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getApiSession, isGroupMember, getUserName, logActivities } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession, isGroupMember, getUserName, logActivities } from "@/lib/database";
 import { invalidClientId, invalidJson, json, jsonError, parseClientId, unauthorized } from "@/lib/http";
 import { hashCents, hashId, hashText, isSameRequest, requestHash } from "@/lib/request-hash";
 
@@ -23,15 +23,16 @@ interface RecordedPayment {
 // first one carries the clientId; the others were written in the same transaction, so they have the
 // same author, people and created_at (see record_settlement() in supabase/migrations/20261214133031_settle_friend.sql).
 async function findByClientId(supabase: SupabaseClient, me: number, clientId: string): Promise<RecordedPayment | null> {
-  const { data: first } = await supabase
+  const firstResult = await supabase
     .from("settlements")
     .select("created_at, payer_id, payee_id, request_hash")
     .eq("created_by", me)
     .eq("client_id", clientId)
     .maybeSingle();
+  const first = dataOrThrow("payment lookup", firstResult);
   if (!first) return null;
   const people = [first.payer_id, first.payee_id];
-  const { data } = await supabase
+  const result = await supabase
     .from("settlements")
     .select("id, group_id, payer_id, payee_id, amount")
     .eq("created_by", me)
@@ -39,7 +40,8 @@ async function findByClientId(supabase: SupabaseClient, me: number, clientId: st
     .in("payer_id", people)
     .in("payee_id", people)
     .order("id");
-  return data?.length ? { rows: data, requestHash: first.request_hash } : null;
+  const data = dataOrThrow("payment lookup", result);
+  return data.length ? { rows: data, requestHash: first.request_hash } : null;
 }
 
 const recorded = (rows: SettlementRow[]) =>
@@ -103,7 +105,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   // Works out who pays whom, caps the amount at what's owed and writes the settlements, all in one
   // transaction. No rows: nothing is owed.
-  const { data, error } = await supabase.rpc("record_settlement", {
+  const { data, error, status } = await supabase.rpc("record_settlement", {
     p_other_id: otherId,
     p_amount: amount,
     p_group_id: groupId,
@@ -117,6 +119,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (clientId && hash) {
       const existing = await findByClientId(supabase, me, clientId);
       if (existing) return replay(existing, hash);
+    }
+    // No answer arrived (the connection dropped or took too long), so it may have been recorded.
+    if (status === 0) {
+      console.error("record_settlement got no answer:", error.message);
+      return jsonError(
+        500,
+        "server_error",
+        "We couldn't confirm this payment. Check whether your balance changed before you try again."
+      );
     }
     return jsonError(500, "server_error", error.message || "Could not create settlement");
   }
@@ -132,7 +143,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
   // `created` is false when a request with this clientId, sent at the same time, was recorded first.
   if (!result[0].created && hash) return replay({ rows, requestHash: result[0].request_hash }, hash);
   if (result[0].created) {
-    const [myName, otherName] = await Promise.all([getUserName(supabase, me), getUserName(supabase, otherId)]);
+    // The payment is recorded, so a name that can't be read mustn't turn it into an error.
+    const readName = (id: number) => getUserName(supabase, id).catch(() => displayName(null));
+    const [myName, otherName] = await Promise.all([readName(me), readName(otherId)]);
     const nameOf = (id: number) => (id === me ? myName : otherName);
     // One entry per settlement, so the members of each group see the one in their group.
     await logActivities(

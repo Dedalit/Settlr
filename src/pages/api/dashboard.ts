@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, getBalanceTotals, getSpendingSummary } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession, getBalanceTotals, getSpendingSummary } from "@/lib/database";
 import { json, unauthorized } from "@/lib/http";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -14,7 +14,7 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const [{ claims, debts, received, sent, pending_settls }, spending, { data: logRows }] = await Promise.all([
+  const [{ claims, debts, received, sent, pending_settls }, spending, logResult] = await Promise.all([
     getBalanceTotals(supabase),
     getSpendingSummary(supabase),
     supabase
@@ -25,7 +25,7 @@ export const GET: APIRoute = async ({ locals }) => {
       .order("id")
       .limit(5),
   ]);
-  const log = logRows ?? [];
+  const log = dataOrThrow("activity", logResult);
 
   const stats = {
     totalBalance: round2((claims - received) - (debts - sent)),

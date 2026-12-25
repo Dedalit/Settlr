@@ -1344,6 +1344,73 @@ try {
     assert.match(d.json.monthlyOverview.map((m) => m.name).join(), /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(,|$)/);
   });
 
+  // ---------- Supabase failing ----------
+  await check("a failed query is a 500, never empty data, not found or signed out", async () => {
+    const paths = [
+      "/api/account", "/api/notifications", "/api/dashboard", "/api/activity", "/api/groups", `/api/groups/${gid}`, "/api/groups/invites",
+      `/api/groups/${gid}/invites`, "/api/friends", "/api/settls", "/api/balances/summary", "/api/users?q=User", `/api/users?q=${email(12)}`,
+    ];
+    const [{ friend }] = await q(
+      `select case when user_id_1=1 then user_id_2 else user_id_1 end friend from friendships where status='accepted' and 1 in (user_id_1,user_id_2) limit 1`,
+    );
+    paths.push(`/api/friends/${friend}`);
+    const wrong = [];
+    try {
+      for (const p of paths) {
+        // Fail the first call, then only the second, and so on, until none is left to fail.
+        for (let nth = 0, hit = true; hit; nth++) {
+          let n = 0;
+          hit = false;
+          state.fault = (_, url) => {
+            if (!url.pathname.startsWith("/rest/v1") || n++ !== nth) return;
+            hit = true;
+            return Response.json({ code: "57014", message: "canceling statement due to statement timeout" }, { status: 500 });
+          };
+          const r = await api("GET", p, { user: 1 });
+          if (hit ? r.status !== 500 || r.json.code !== "server_error" : r.status !== 200) wrong.push(`${p} call ${nth}: ${r.status} ${r.json.code}`);
+        }
+      }
+    } finally {
+      state.fault = undefined;
+    }
+    assert.deepEqual(wrong, []);
+  });
+  await check("an id that can't exist is a 4xx, not a failed query", async () => {
+    const got = [];
+    for (const [method, p, body] of [
+      ["GET", "/api/groups/1.5"], ["GET", "/api/groups/1e30/invites"], ["GET", "/api/friends/1.5"],
+      ["POST", "/api/friendships", { userId: 1.5 }], ["PATCH", "/api/groups/invites/1.5", { action: "accept" }],
+    ]) got.push((await api(method, p, { user: 1, body })).status);
+    assert.deepEqual(got, [404, 403, 400, 400, 400]);
+  });
+  await check("a read is tried once more when Supabase is briefly unavailable, a change isn't", async () => {
+    const seen = {};
+    state.fault = (request, url) => {
+      const key = `${request.method} ${url.pathname}`;
+      seen[key] = (seen[key] ?? 0) + 1;
+      if (seen[key] === 1) return Response.json({ message: "unavailable" }, { status: 503 });
+    };
+    try {
+      assert.equal((await api("GET", "/api/groups", { user: 1 })).status, 200);
+      assert.equal((await api("POST", "/api/groups", { user: 1, body: { name: "Never saved" } })).status, 500);
+      assert.equal(seen["POST /rest/v1/groups"], 1);
+    } finally {
+      state.fault = undefined;
+    }
+  });
+  await check("no answer from Supabase: a 500 before the app gives up at 15 s", async () => {
+    state.fault = (_, url) => (url.pathname.startsWith("/rest/v1") ? new Promise(() => {}) : undefined);
+    try {
+      const started = Date.now();
+      const r = await api("GET", "/api/groups", { user: 1 });
+      assert.equal(r.status, 500);
+      assert.equal(r.json.code, "server_error");
+      assert.ok(Date.now() - started < 14_000, `${Date.now() - started} ms`);
+    } finally {
+      state.fault = undefined;
+    }
+  });
+
   // ---------- unknown routes ----------
   // Receipts are read on the phone; the endpoint that read them on the server is gone.
   await check("receipt scanning is gone: 404 JSON", async () => {
