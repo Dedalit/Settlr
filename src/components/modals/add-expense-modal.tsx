@@ -8,6 +8,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Segmented } from "@/components/modals/segmented"
 import { CheckCircle2, Circle, Receipt } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { FULL_PERCENT, equalShares, percentageShares, splitEvenly } from "@/lib/split"
 
 export interface MemberOption {
   id: number
@@ -66,32 +67,41 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
   const selectedMembers = members.filter((m) => splitMemberIds.has(m.id))
   const total = parseFloat(amount)
   const totalValid = !Number.isNaN(total) && total > 0
+  const totalCents = Math.round(total * 100)
 
-  const perPerson = split === "equal" && splitMemberIds.size > 0 && totalValid
-    ? `Each pays €${round2(total / splitMemberIds.size).toFixed(2)}`
-    : null
+  // The shares that are sent, so the preview can't differ from them.
+  const equalSplit = split === "equal" && selectedMembers.length > 0 && totalValid
+    ? equalShares(totalCents, selectedMembers.map((m) => m.id), payerId)
+    : []
+  const lowest = Math.min(...equalSplit.map((s) => s.cents))
+  const highest = Math.max(...equalSplit.map((s) => s.cents))
+  const perPerson = equalSplit.length === 0
+    ? null
+    : lowest === highest
+      ? `Each pays €${(lowest / 100).toFixed(2)}`
+      : `Each pays €${(lowest / 100).toFixed(2)} to €${(highest / 100).toFixed(2)}`
 
   const customValue = (id: number) => {
     if (customAmounts[id] !== undefined) return customAmounts[id]
     return splitMemberIds.size > 0 && totalValid ? round2(total / splitMemberIds.size).toFixed(2) : ""
   }
 
-  const percentageValue = (id: number) => {
-    if (percentages[id] !== undefined) return percentages[id]
-    return splitMemberIds.size > 0 ? round2(100 / splitMemberIds.size).toString() : ""
-  }
+  // Until someone changes them, the percentages add up to exactly 100 (33.34, 33.33, 33.33).
+  const defaultPercentages = splitEvenly(FULL_PERCENT, selectedMembers.length)
+  const percentageValue = (id: number) =>
+    percentages[id] ?? (defaultPercentages[selectedMembers.findIndex((m) => m.id === id)] / 100).toString()
+  const percentageEntries = () =>
+    selectedMembers.map((m) => ({
+      userId: m.id,
+      basisPoints: Math.round((parseFloat(percentageValue(m.id)) || 0) * 100),
+    }))
 
   const buildSplits = (): { userId: number; amount: number }[] => {
     if (!totalValid) return []
-    if (split === "equal") {
-      const per = round2(total / selectedMembers.length)
-      return selectedMembers.map((m) => ({ userId: m.id, amount: per }))
-    }
-    if (split === "percentage") {
-      return selectedMembers.map((m) => {
-        const pct = parseFloat(percentageValue(m.id)) || 0
-        return { userId: m.id, amount: round2((pct / 100) * total) }
-      })
+    if (split !== "custom") {
+      const shares = split === "equal" ? equalSplit : percentageShares(totalCents, percentageEntries())
+      // A share of 0 isn't part of the expense.
+      return shares.filter((s) => s.cents > 0).map((s) => ({ userId: s.userId, amount: s.cents / 100 }))
     }
     return selectedMembers.map((m) => ({
       userId: m.id,
@@ -114,10 +124,14 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
       setError("Select at least one person to split with.")
       return
     }
+    if (split === "percentage" && percentageEntries().reduce((acc, e) => acc + e.basisPoints, 0) !== FULL_PERCENT) {
+      setError("Percentages must add up to 100%.")
+      return
+    }
     const splits = buildSplits()
     const sum = round2(splits.reduce((acc, s) => acc + s.amount, 0))
     if (Math.abs(sum - total) > 0.01) {
-      setError(split === "percentage" ? "Percentages must add up to 100%." : "Split amounts must add up to the total.")
+      setError("Split amounts must add up to the total.")
       return
     }
     if (payerId == null) {
@@ -238,6 +252,7 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
                   <Input
                     type="number"
                     min="0"
+                    step={split === "percentage" ? "0.01" : undefined}
                     value={split === "custom" ? customValue(m.id) : percentageValue(m.id)}
                     onChange={(e) =>
                       split === "custom"
