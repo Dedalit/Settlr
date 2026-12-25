@@ -5,6 +5,9 @@
   "main": "./src/worker.ts",
   "compatibility_date": "2026-08-21",
   "compatibility_flags": ["nodejs_compat"],
+  // Runs the Worker next to the Supabase project (Frankfurt) instead of next to the visitor: one
+  // request makes up to 6 Supabase calls in a row. Static assets are still served near the visitor.
+  "placement": { "region": "aws:eu-central-1" },
   "triggers": {
     // Sends push notifications that are still waiting (retries, interrupted sends).
     "crons": ["*/5 * * * *"]
