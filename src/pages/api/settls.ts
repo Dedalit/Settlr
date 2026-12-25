@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, fetchUserExpenses, getBalanceTotals } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession, fetchUserExpenses, getBalanceTotals } from "@/lib/database";
 import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
@@ -9,7 +9,7 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const [{ groupNames, expenses }, { data: settlementRows }, { claims, debts, received, sent }] = await Promise.all([
+  const [{ groupNames, expenses }, settlementResult, { claims, debts, received, sent }] = await Promise.all([
     fetchUserExpenses(supabase, me),
     supabase
       .from("settlements")
@@ -20,7 +20,7 @@ export const GET: APIRoute = async ({ locals }) => {
       .order("id"),
     getBalanceTotals(supabase),
   ]);
-  const settlements = settlementRows ?? [];
+  const settlements = dataOrThrow("settlements", settlementResult);
 
   // collect names
   const involvedIds = new Set<number>([me]);
@@ -33,11 +33,11 @@ export const GET: APIRoute = async ({ locals }) => {
     involvedIds.add(s.payee_id);
   }
   const names = new Map<number, string>();
-  const { data: userRows } = await supabase
+  const userResult = await supabase
     .from("users")
     .select("id, full_name, username")
     .in("id", [...involvedIds]);
-  for (const u of userRows ?? []) {
+  for (const u of dataOrThrow("users", userResult)) {
     names.set(u.id, displayName(u));
   }
 

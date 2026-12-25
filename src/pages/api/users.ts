@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession } from "@/lib/database";
 import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ url, locals }) => {
@@ -14,7 +14,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 
   // Quoted so that commas, parentheses and quotes in the search text can't change the filter.
   const like = `"%${q.replace(/[\\"]/g, "\\$&")}%"`;
-  const [{ data: nameMatches }, { data: emailMatchId }, { data: friendships }] = await Promise.all([
+  const [nameResult, emailResult, friendshipResult] = await Promise.all([
     supabase
       .from("users")
       .select("id, full_name, username, avatar_url")
@@ -23,17 +23,21 @@ export const GET: APIRoute = async ({ url, locals }) => {
       .not("auth_id", "is", null)
       .or(`full_name.ilike.${like},username.ilike.${like}`)
       .limit(10),
-    // Emails only match as a complete address. If the lookup fails, the name search still counts.
-    /^\S+@\S+$/.test(q) ? supabase.rpc("find_user_id_by_email", { p_email: q }) : { data: null },
+    // Emails only match as a complete address.
+    /^\S+@\S+$/.test(q) ? supabase.rpc("find_user_id_by_email", { p_email: q }) : { data: null, error: null },
     supabase
       .from("friendships")
       .select("user_id_1, user_id_2, status")
       .or(`user_id_1.eq.${me},user_id_2.eq.${me}`),
   ]);
 
+  const matches = dataOrThrow("name search", nameResult);
+  const emailMatchId = dataOrThrow("email search", emailResult);
+  const friendships = dataOrThrow("friendships", friendshipResult);
+
   let excluded = new Set<number>();
   let requestSent = new Set<number>();
-  for (const f of friendships ?? []) {
+  for (const f of friendships) {
     const other = f.user_id_1 === me ? f.user_id_2 : f.user_id_1;
     if (f.status === "accepted") {
       excluded.add(other);
@@ -43,18 +47,18 @@ export const GET: APIRoute = async ({ url, locals }) => {
     }
   }
 
-  const matches = nameMatches ?? [];
   if (
     emailMatchId != null &&
     emailMatchId !== me &&
     !excluded.has(emailMatchId) &&
     !matches.some((u) => u.id === emailMatchId)
   ) {
-    const { data: emailMatch } = await supabase
+    const emailMatchResult = await supabase
       .from("users")
       .select("id, full_name, username, avatar_url")
       .eq("id", emailMatchId)
       .maybeSingle();
+    const emailMatch = dataOrThrow("email match", emailMatchResult);
     if (emailMatch) matches.unshift(emailMatch);
   }
 

@@ -38,7 +38,13 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
   const config = JSON.parse(fs.readFileSync(path.join(server, "wrangler.json"), "utf8"));
 
   /** What the Worker sent out, for tests. */
-  const state = { calls: [], expo: [], unexpected: [] };
+  const state = {
+    calls: [],
+    expo: [],
+    unexpected: [],
+    /** Set by a test to answer (or never answer) a Supabase request itself; return undefined to let it through. */
+    fault: undefined,
+  };
 
   async function answer(request, url) {
     if (url.host === "exp.host") {
@@ -48,7 +54,9 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
       for (const m of messages) log(`push to ${m.to}: ${m.title ?? ""} | ${m.body ?? ""}`);
       return Response.json({ data: messages.map(() => ({ status: "ok", id: crypto.randomUUID() })) });
     }
-    if (url.pathname.startsWith("/auth/v1") || url.pathname.startsWith("/rest/v1")) return supabase(request);
+    if (url.pathname.startsWith("/auth/v1") || url.pathname.startsWith("/rest/v1")) {
+      return (await state.fault?.(request, url)) ?? supabase(request);
+    }
     state.unexpected.push(`${request.method} ${request.url}`);
     log(`blocked unexpected outbound request: ${request.method} ${request.url}`);
     return Response.json({ error: "The local backend does not forward this request" }, { status: 502 });

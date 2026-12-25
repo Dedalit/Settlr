@@ -10,6 +10,44 @@ import type { AstroCookies } from "astro";
 const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL;
 const supabasePublishableKey = import.meta.env.PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
+// How long everything one request asks of Supabase may take together, counted from the start of the
+// request. The app gives up after 15 s, so this answers just before that, with an error it understands.
+// It's one limit for the whole request rather than one per call, because a single query on a large
+// account can take seconds and still succeed. Changes get longer: they make up to seven calls in a row,
+// and one that is cut off may have been saved.
+const READ_LIMIT_MS = 12_000;
+const WRITE_LIMIT_MS = 14_000;
+// Wait before the one retry of a read whose connection failed.
+const RETRY_DELAY_MS = 100;
+
+const isRead = (method: string) => method === "GET" || method === "HEAD";
+
+// Aborts when the time for a request with this HTTP method is up. Create it when the request starts.
+export function supabaseDeadline(method: string): AbortSignal {
+    return AbortSignal.timeout(isRead(method.toUpperCase()) ? READ_LIMIT_MS : WRITE_LIMIT_MS);
+}
+
+// fetch for the clients below. The deadline also covers reading the body (the library's own `timeout`
+// stops at the headers). Reads are tried once more when the connection fails or Supabase says it's
+// temporarily unavailable (the statuses supabase-js retries); this replaces the library's retries,
+// which wait 1 + 2 + 4 s. Anything else is never repeated: it may have been saved.
+function boundedFetch(deadline: AbortSignal): typeof fetch {
+    return async (input, init) => {
+        const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+        const send = () => fetch(input, { ...init, signal });
+        if (!isRead((init?.method ?? "GET").toUpperCase())) return send();
+        try {
+            const response = await send();
+            if (response.status !== 503 && response.status !== 520) return response;
+            await response.body?.cancel();
+        } catch (error) {
+            if (signal.aborted) throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        return send();
+    };
+}
+
 // The signed-in user, read from the verified access token (not fetched from Supabase Auth).
 // `amr` lists how and when the user signed in (seconds since the epoch); use it to require a recent sign-in.
 export interface AuthUser {
@@ -23,14 +61,18 @@ export interface AuthUser {
 export function createClient({
     request,
     cookies,
+    deadline = supabaseDeadline(request.method),
 }: {
     request: Request;
     cookies: AstroCookies;
+    deadline?: AbortSignal;
 }) {
     return createServerClient(
         supabaseUrl,
         supabasePublishableKey,
         {
+            global: { fetch: boundedFetch(deadline) },
+            db: { retry: false },
             // Merged over the library defaults (path, sameSite, maxAge).
             cookieOptions: {
                 httpOnly: true,
@@ -58,9 +100,10 @@ export function createClient({
 // runs as that user. No session is stored or refreshed here: the app refreshes its own token.
 // `auth.getClaims(token)` and `auth.getUser()` work; methods that need a stored session don't:
 // `auth.updateUser` returns AuthSessionMissingError and `auth.signOut` does nothing.
-export function createTokenClient(accessToken: string): SupabaseClient {
+export function createTokenClient(accessToken: string, deadline: AbortSignal): SupabaseClient {
     return createSupabaseClient(supabaseUrl, supabasePublishableKey, {
-        global: { headers: { Authorization: `Bearer ${accessToken}` } },
+        global: { headers: { Authorization: `Bearer ${accessToken}` }, fetch: boundedFetch(deadline) },
+        db: { retry: false },
         auth: {
             persistSession: false,
             autoRefreshToken: false,
@@ -77,9 +120,20 @@ export type VerifyResult =
 // Verifies the token passed in, or (for the cookie client) the session in the cookies, refreshing it
 // first if it has expired. The project signs tokens with ES256, so this checks the signature locally
 // with the project's public keys (cached for 10 minutes per Worker instance).
-export async function verifyUser(supabase: SupabaseClient, accessToken?: string): Promise<VerifyResult> {
+// Stops at the deadline: refreshing a session keeps retrying for up to 30 s when Supabase is down.
+export async function verifyUser(
+    supabase: SupabaseClient,
+    deadline: AbortSignal,
+    accessToken?: string,
+): Promise<VerifyResult> {
+    const timeUp = new Promise<null>((resolve) => {
+        if (deadline.aborted) resolve(null);
+        deadline.addEventListener("abort", () => resolve(null), { once: true });
+    });
     try {
-        const { data, error } = await supabase.auth.getClaims(accessToken);
+        const result = await Promise.race([supabase.auth.getClaims(accessToken), timeUp]);
+        if (!result) return { ok: false, reason: "unavailable" };
+        const { data, error } = result;
         if (error) return { ok: false, reason: isAuthRetryableFetchError(error) ? "unavailable" : "invalid" };
         const user = data ? claimsToUser(data.claims) : null;
         return user ? { ok: true, user } : { ok: false, reason: "invalid" };
