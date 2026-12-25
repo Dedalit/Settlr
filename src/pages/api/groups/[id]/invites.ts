@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, isGroupMember, getUsersByIds } from "@/lib/database";
+import { dataOrThrow, getApiSession, isGroupMember, getUsersByIds } from "@/lib/database";
 import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 import { sendPushesInBackground } from "@/lib/push";
 
@@ -63,47 +63,56 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   const inviteeId = Number(body?.userId);
-  if (!Number.isFinite(inviteeId) || inviteeId === me) {
+  if (!Number.isSafeInteger(inviteeId) || inviteeId === me) {
     return jsonError(400, "validation_failed", "Invalid user");
   }
 
-  const { data: target } = await supabase.from("users").select("id").eq("id", inviteeId).single();
+  const target = dataOrThrow(
+    "invited user",
+    await supabase.from("users").select("id").eq("id", inviteeId).maybeSingle()
+  );
   if (!target) {
     return jsonError(404, "not_found", "User not found");
   }
 
-  const { data: friendship } = await supabase
+  const friendshipResult = await supabase
     .from("friendships")
     .select("id")
     .or(`and(user_id_1.eq.${me},user_id_2.eq.${inviteeId}),and(user_id_1.eq.${inviteeId},user_id_2.eq.${me})`)
     .eq("status", "accepted")
+    .limit(1)
     .maybeSingle();
-  if (!friendship) {
+  if (!dataOrThrow("friendship", friendshipResult)) {
     return jsonError(400, "not_friends", "You can only invite your friends");
   }
 
-  const { data: existingMember } = await supabase
+  const memberResult = await supabase
     .from("group_members")
     .select("id")
     .eq("group_id", groupId)
     .eq("user_id", inviteeId)
+    .limit(1)
     .maybeSingle();
-  if (existingMember) {
+  if (dataOrThrow("membership", memberResult)) {
     return jsonError(400, "already_member", "This user is already in the group");
   }
 
-  const { data: existingInvite } = await supabase
+  const inviteResult = await supabase
     .from("group_invites")
     .select("id")
     .eq("group_id", groupId)
     .eq("invitee_id", inviteeId)
     .eq("status", "pending")
+    .limit(1)
     .maybeSingle();
-  if (existingInvite) {
+  if (dataOrThrow("pending invite", inviteResult)) {
     return jsonError(400, "invite_pending", "An invite is already pending for this user");
   }
 
-  const { data: groupRow } = await supabase.from("groups").select("group_name").eq("id", groupId).single();
+  const groupRow = dataOrThrow(
+    "group",
+    await supabase.from("groups").select("group_name").eq("id", groupId).maybeSingle()
+  );
 
   const { data: invite, error } = await supabase
     .from("group_invites")

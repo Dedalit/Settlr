@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession } from "@/lib/database";
+import { dataOrThrow, getApiSession } from "@/lib/database";
 import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 import { sendPushesInBackground } from "@/lib/push";
 
@@ -18,22 +18,23 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   const target = Number(body?.userId);
-  if (!Number.isFinite(target) || target === me) {
+  if (!Number.isSafeInteger(target) || target === me) {
     return jsonError(400, "validation_failed", "Invalid user");
   }
 
-  const { data: targetUser } = await supabase.from("users").select("id").eq("id", target).single();
+  const targetUser = dataOrThrow("user", await supabase.from("users").select("id").eq("id", target).maybeSingle());
   if (!targetUser) {
     return jsonError(404, "not_found", "User not found");
   }
 
-  const { data: existing } = await supabase
+  const existingResult = await supabase
     .from("friendships")
     .select("id")
     .or(`and(user_id_1.eq.${me},user_id_2.eq.${target}),and(user_id_1.eq.${target},user_id_2.eq.${me})`)
+    .limit(1)
     .maybeSingle();
 
-  if (existing) {
+  if (dataOrThrow("friendship", existingResult)) {
     return jsonError(400, "request_exists", "A request already exists with this user");
   }
 

@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, fetchUserExpenses, getFriendBalances, getUserName } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession, fetchUserExpenses, getFriendBalances, getUserName } from "@/lib/database";
 import { json, jsonError, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ params, locals }) => {
@@ -10,31 +10,34 @@ export const GET: APIRoute = async ({ params, locals }) => {
   const { supabase, me } = session;
 
   const friendId = Number(params.id);
-  if (!Number.isFinite(friendId)) {
+  if (!Number.isSafeInteger(friendId)) {
     return jsonError(400, "validation_failed", "Invalid friend");
   }
 
-  const { data: friendship } = await supabase
+  const friendshipResult = await supabase
     .from("friendships")
     .select("id")
     .or(`and(user_id_1.eq.${me},user_id_2.eq.${friendId}),and(user_id_1.eq.${friendId},user_id_2.eq.${me})`)
     .eq("status", "accepted")
+    .limit(1)
     .maybeSingle();
+  const friendship = dataOrThrow("friendship", friendshipResult);
 
   if (!friendship) {
     return jsonError(404, "not_found", "Not found");
   }
 
-  const { data: friendRow } = await supabase
+  const friendResult = await supabase
     .from("users")
     .select("id, full_name, username, avatar_url")
     .eq("id", friendId)
-    .single();
+    .maybeSingle();
+  const friendRow = dataOrThrow("friend", friendResult);
   if (!friendRow) {
     return jsonError(404, "not_found", "Not found");
   }
 
-  const [{ groupNames, expenses }, { data: settlements }, [friendBalance], myName] = await Promise.all([
+  const [{ groupNames, expenses }, settlementResult, [friendBalance], myName] = await Promise.all([
     fetchUserExpenses(supabase, me),
     supabase
       .from("settlements")
@@ -105,7 +108,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
     }
   }
 
-  for (const s of settlements ?? []) {
+  for (const s of dataOrThrow("settlements", settlementResult)) {
     transactions.push({
       id: `s-${s.id}`,
       kind: "settlement",

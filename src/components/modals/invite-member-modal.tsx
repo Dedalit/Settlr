@@ -25,6 +25,9 @@ export function InviteMemberModal({ open, onClose, groupId, members }: InviteMem
   const [friends, setFriends] = React.useState<FriendOption[]>([])
   const [query, setQuery] = React.useState("")
   const [loading, setLoading] = React.useState(true)
+  const [loadFailed, setLoadFailed] = React.useState(false)
+  // Changed by Retry, to load again
+  const [attempt, setAttempt] = React.useState(0)
   const [sentIds, setSentIds] = React.useState<Set<number>>(new Set())
   const [sendingId, setSendingId] = React.useState<number | null>(null)
 
@@ -34,11 +37,17 @@ export function InviteMemberModal({ open, onClose, groupId, members }: InviteMem
     setSentIds(new Set())
     setSendingId(null)
     setLoading(true)
+    setLoadFailed(false)
     let mounted = true
+    const getJson = async (url: string) => {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error("Failed to load")
+      return res.json()
+    }
     const memberIds = new Set(members.map((m) => m.id))
     Promise.all([
-      fetch("/api/friends").then((r) => r.json()),
-      fetch(`/api/groups/${groupId}/invites`).then((r) => r.json()),
+      getJson("/api/friends"),
+      getJson(`/api/groups/${groupId}/invites`),
     ])
       .then(([friendsData, invitesData]) => {
         if (!mounted) return
@@ -53,14 +62,18 @@ export function InviteMemberModal({ open, onClose, groupId, members }: InviteMem
           }))
         setFriends(options)
       })
-      .catch(() => setFriends([]))
+      .catch(() => {
+        if (!mounted) return
+        setFriends([])
+        setLoadFailed(true)
+      })
       .finally(() => {
         if (mounted) setLoading(false)
       })
     return () => {
       mounted = false
     }
-  }, [open, groupId, members])
+  }, [open, groupId, members, attempt])
 
   const q = query.trim().toLowerCase()
   const filtered = q ? friends.filter((f) => f.name.toLowerCase().includes(q) || f.username?.toLowerCase().includes(q)) : friends
@@ -107,7 +120,15 @@ export function InviteMemberModal({ open, onClose, groupId, members }: InviteMem
             Loading...
           </p>
         )}
-        {!loading && friends.length === 0 && (
+        {!loading && loadFailed && (
+          <div className="py-6 text-center">
+            <p className="text-sm text-muted-foreground">Couldn't load your friends.</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {!loading && !loadFailed && friends.length === 0 && (
           <div className="py-6 text-center">
             <Users className="mx-auto size-8 text-muted-foreground/50" />
             <p className="mt-3 text-sm text-muted-foreground">No friends to invite yet.</p>

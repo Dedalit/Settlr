@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, logActivity } from "@/lib/database";
+import { dataOrThrow, getApiSession, logActivity } from "@/lib/database";
 import { invalidJson, json, jsonError, unauthorized } from "@/lib/http";
 import { sendPushesInBackground } from "@/lib/push";
 
@@ -11,7 +11,7 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
   const { supabase, me } = session;
 
   const inviteId = Number(params.id);
-  if (!Number.isFinite(inviteId)) {
+  if (!Number.isSafeInteger(inviteId)) {
     return jsonError(400, "validation_failed", "Invalid invite");
   }
 
@@ -22,18 +22,22 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
     return invalidJson();
   }
 
-  const { data: invite } = await supabase
+  const inviteResult = await supabase
     .from("group_invites")
     .select("id, group_id, inviter_id, invitee_id, status")
     .eq("id", inviteId)
-    .single();
+    .maybeSingle();
+  const invite = dataOrThrow("invite", inviteResult);
 
   if (!invite || invite.status !== "pending" || invite.invitee_id !== me) {
     return jsonError(404, "not_found", "Invite not found");
   }
 
   if (body?.action === "accept") {
-    const { data: groupRow } = await supabase.from("groups").select("group_name").eq("id", invite.group_id).single();
+    const groupRow = dataOrThrow(
+      "group",
+      await supabase.from("groups").select("group_name").eq("id", invite.group_id).maybeSingle()
+    );
 
     const { error: memberError } = await supabase
       .from("group_members")
