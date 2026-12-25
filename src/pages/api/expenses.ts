@@ -134,7 +134,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
   }
 
-  // The expense, its payer and its splits are saved in one transaction (supabase/drafts/expenses_atomic.sql),
+  // The expense, its payer and its splits are saved in one transaction (supabase/migrations/20261214133019_expenses_atomic.sql),
   // so a failure can't leave an expense without splits. With a clientId that was already used, the
   // function returns that expense instead (`created` false), e.g. when two retries race.
   const { data: result, error } = await supabase
