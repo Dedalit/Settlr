@@ -3,9 +3,10 @@
 // New rows in `notifications` start with push_state 'pending'. deliverPendingPushes() claims them in
 // the database (two runs never get the same row), sends one message per device and records the result.
 // It runs right after an API request that created notifications (sendPushesInBackground) and every
-// 5 minutes from the cron trigger in src/worker.ts, which also picks up retries and interrupted runs.
+// 5 minutes from the cron trigger in src/worker.ts (sweepPendingPushes), which also picks up retries,
+// interrupted runs and anything a request's small run left.
 // The rules (attempts, delays, what gets skipped) live in claim_push_notifications() and
-// finish_push_notifications(), see supabase/drafts/push.sql.
+// finish_push_notifications(), see supabase/migrations/20261214133348_push.sql.
 //
 // Push receipts aren't checked in v1. A ticket already tells us when Expo knows a device is gone
 // (DeviceNotRegistered); receipts would add the cases that APNs/FCM report later. Tokens that stop
@@ -19,10 +20,52 @@ import { getAdminClient } from "./supabase-admin";
 const EXPO_SEND_URL = "https://exp.host/--/api/v2/push/send";
 // Expo accepts at most 100 messages per request.
 const EXPO_BATCH_SIZE = 100;
-const CLAIM_LIMIT = 100;
-// Bounds one run; anything left is picked up by the next one.
-const MAX_ROUNDS = 5;
 const REQUEST_TIMEOUT_MS = 10_000;
+// Expo refuses more than 600 messages per second for the whole project. A run starts at most
+// 5 requests (500 messages) at once, and the next ones at least this much later. The extra 250 ms is
+// for requests that arrive closer together than they left. Workers also allow only 6 at a time.
+const PARALLEL_SENDS = 5;
+const SEND_INTERVAL_MS = 1_250;
+// register_push_token() keeps at most 10 devices per person.
+const MAX_DEVICES = 10;
+// claim_push_notifications() never returns more than this.
+const MAX_CLAIM = 500;
+// Per round, besides the sends: the claim, the finish, and a second try of the finish.
+const ROUND_OVERHEAD = 3;
+
+// Which Cloudflare plan the Worker runs on. Workers Free allows 50 subrequests (fetches) and 10 ms of
+// CPU per invocation, Workers Paid 10,000 and 30 seconds, and a run is cut off when it goes over.
+// Set this to true on Paid: the cron then sends 10,000 notifications in one run instead of eight, but
+// a run that is cut off can then repeat up to 500 of them instead of 100.
+const WORKERS_PAID: boolean = false;
+
+interface PushRunLimits {
+  // Every fetch of the run counts, whatever its result.
+  subrequests: number;
+  // Most notifications claimed at once. They are sent again if the run is cut off before recording them.
+  claim: number;
+  // No new round starts once this many messages have been sent (CPU: about 5 ms per 1,000).
+  messages: number;
+  // No new round starts after this, and no new send after sendUntilMs (measured from the run's start).
+  roundUntilMs: number;
+  sendUntilMs: number;
+}
+
+// Anything a run leaves is picked up by the next one.
+// The cron has the invocation to itself (on Free, 2 subrequests stay spare). It may take 15 minutes but
+// stays under 5, so two cron runs don't overlap and a claim never expires while its messages are still
+// going out.
+const CRON_RUN: PushRunLimits = {
+  ...(WORKERS_PAID
+    ? { subrequests: 1_000, claim: MAX_CLAIM, messages: Infinity }
+    : { subrequests: 48, claim: 100, messages: 1_500 }),
+  roundUntilMs: 120_000,
+  sendUntilMs: 230_000,
+};
+// After an API request: the request's own queries count towards the same limit, and Cloudflare stops
+// waitUntil() 30 seconds after the response. The last send ends within 20 seconds, which leaves 10 to
+// record the result.
+const REQUEST_RUN: PushRunLimits = { subrequests: 14, claim: 50, messages: 500, roundUntilMs: 5_000, sendUntilMs: 10_000 };
 
 // ExponentPushToken[...] or ExpoPushToken[...]. Same rule as the push_tokens_token_format constraint.
 const EXPO_PUSH_TOKEN = /^Expo(nent)?PushToken\[[\x21-\x5a\x5e-\x7e]{1,200}\]$/;
@@ -181,14 +224,60 @@ interface Outcome {
   failed: number[];
   skipped: number[];
   deadTokens: string[];
+  // Expo refused or didn't answer a whole group of parallel requests: it is down or refusing us.
+  expoDown: boolean;
+}
+
+// The limits of one run and what it has used so far.
+class PushRun {
+  private readonly startedAt = Date.now();
+  private used = 0;
+  private messages = 0;
+  private lastSendAt = -Infinity;
+
+  constructor(private readonly limits: PushRunLimits) {}
+
+  // Call before every fetch.
+  count(fetches = 1): void {
+    this.used += fetches;
+  }
+
+  countMessages(messages: number): void {
+    this.messages += messages;
+  }
+
+  private get subrequestsLeft(): number {
+    return this.limits.subrequests - this.used;
+  }
+
+  // How many notifications the next round may claim: few enough to send them all even if everybody has
+  // the maximum number of devices. 0 when the run is over.
+  nextClaim(): number {
+    if (Date.now() - this.startedAt > this.limits.roundUntilMs || this.messages >= this.limits.messages) return 0;
+    const sends = this.subrequestsLeft - ROUND_OVERHEAD;
+    const fits = Math.floor((sends * EXPO_BATCH_SIZE) / MAX_DEVICES);
+    return Math.max(0, Math.min(fits, this.limits.claim));
+  }
+
+  // Waits until the next group of requests may start. Returns how many, 0 when there's no room left.
+  async nextSends(wanted: number): Promise<number> {
+    const wait = this.lastSendAt + SEND_INTERVAL_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (Date.now() - this.startedAt > this.limits.sendUntilMs) return 0;
+    // 2: the finish and its second try.
+    const allowed = Math.max(0, Math.min(wanted, PARALLEL_SENDS, this.subrequestsLeft - 2));
+    this.lastSendAt = Date.now();
+    this.count(allowed);
+    return allowed;
+  }
 }
 
 // Sends the claimed notifications and sorts them by result:
 //   sent     at least one device accepted (retrying would repeat it on that device)
 //   skipped  unknown type, no devices, or every device is unregistered
-//   failed   nothing accepted and at least one device may work later
-export async function sendClaimed(rows: ClaimedNotification[], accessToken: string): Promise<Outcome> {
-  const outcome: Outcome = { sent: [], failed: [], skipped: [], deadTokens: [] };
+//   failed   nothing accepted and at least one device may work later, or the run had no room to send it
+async function sendClaimed(rows: ClaimedNotification[], accessToken: string, run: PushRun): Promise<Outcome> {
+  const outcome: Outcome = { sent: [], failed: [], skipped: [], deadTokens: [], expoDown: false };
   const messages: ExpoPushMessage[] = [];
   const owners: number[] = [];
 
@@ -209,20 +298,36 @@ export async function sendClaimed(rows: ClaimedNotification[], accessToken: stri
   const retry = new Set<number>();
   const dead = new Set<string>();
 
-  for (let start = 0; start < messages.length; start += EXPO_BATCH_SIZE) {
-    const batch = messages.slice(start, start + EXPO_BATCH_SIZE);
-    const tickets = await sendBatch(batch, accessToken);
-    batch.forEach((message, i) => {
-      const id = owners[start + i];
-      const ticket = tickets?.[i];
-      if (ticket?.status === "ok") {
-        accepted.add(id);
-      } else if (ticket?.details?.error === "DeviceNotRegistered") {
-        dead.add(message.to);
-      } else {
-        if (ticket) console.error(`Expo push ticket error: ${ticket.details?.error ?? "unknown"}`);
-        retry.add(id);
-      }
+  const batches: number[] = [];
+  for (let start = 0; start < messages.length; start += EXPO_BATCH_SIZE) batches.push(start);
+
+  while (batches.length > 0) {
+    const sends = await run.nextSends(batches.length);
+    if (sends === 0) {
+      // nextClaim() leaves room for everything, so only a very slow run gets here.
+      for (const start of batches) owners.slice(start, start + EXPO_BATCH_SIZE).forEach((id) => retry.add(id));
+      break;
+    }
+    const group = batches.splice(0, sends);
+    run.countMessages(group.reduce((n, start) => n + Math.min(EXPO_BATCH_SIZE, messages.length - start), 0));
+    const answers = await Promise.all(
+      group.map((start) => sendBatch(messages.slice(start, start + EXPO_BATCH_SIZE), accessToken)),
+    );
+    if (answers.every((tickets) => tickets === null)) outcome.expoDown = true;
+    group.forEach((start, g) => {
+      const tickets = answers[g];
+      messages.slice(start, start + EXPO_BATCH_SIZE).forEach((message, i) => {
+        const id = owners[start + i];
+        const ticket = tickets?.[i];
+        if (ticket?.status === "ok") {
+          accepted.add(id);
+        } else if (ticket?.details?.error === "DeviceNotRegistered") {
+          dead.add(message.to);
+        } else {
+          if (ticket) console.error(`Expo push ticket error: ${ticket.details?.error ?? "unknown"}`);
+          retry.add(id);
+        }
+      });
     });
   }
 
@@ -238,8 +343,9 @@ export async function sendClaimed(rows: ClaimedNotification[], accessToken: stri
 
 let warnedMissingSecrets = false;
 
-// Sends every pending push notification. Never throws: it runs after the response or from the cron.
-export async function deliverPendingPushes(): Promise<PushRunSummary> {
+// Sends pending push notifications, oldest first, until none are left or the run reaches its limits.
+// Never throws: it runs after the response or from the cron.
+async function deliverPendingPushes(limits: PushRunLimits): Promise<PushRunSummary> {
   const summary: PushRunSummary = { claimed: 0, sent: 0, failed: 0, skipped: 0, removedTokens: 0 };
   const admin = getAdminClient();
   const accessToken = (env as unknown as PushEnv | undefined)?.EXPO_ACCESS_TOKEN?.trim();
@@ -253,8 +359,10 @@ export async function deliverPendingPushes(): Promise<PushRunSummary> {
   }
 
   try {
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      const { data, error } = await admin.rpc("claim_push_notifications", { p_limit: CLAIM_LIMIT });
+    const run = new PushRun(limits);
+    for (let limit = run.nextClaim(); limit > 0; limit = run.nextClaim()) {
+      run.count();
+      const { data, error } = await admin.rpc("claim_push_notifications", { p_limit: limit });
       if (error) {
         console.error("claim_push_notifications failed:", error.message);
         break;
@@ -263,7 +371,7 @@ export async function deliverPendingPushes(): Promise<PushRunSummary> {
       if (rows.length === 0) break;
       summary.claimed += rows.length;
 
-      const outcome = await sendClaimed(rows, accessToken);
+      const outcome = await sendClaimed(rows, accessToken, run);
       const results = {
         p_sent: outcome.sent,
         p_failed: outcome.failed,
@@ -272,8 +380,12 @@ export async function deliverPendingPushes(): Promise<PushRunSummary> {
       };
       // If this fails twice the rows stay in `sending`; the sweeper takes them again after 5 minutes,
       // which can repeat a push that did go out.
+      run.count();
       let finish = await admin.rpc("finish_push_notifications", results);
-      if (finish.error) finish = await admin.rpc("finish_push_notifications", results);
+      if (finish.error) {
+        run.count();
+        finish = await admin.rpc("finish_push_notifications", results);
+      }
       if (finish.error) {
         console.error("finish_push_notifications failed:", finish.error.message);
         break;
@@ -283,7 +395,8 @@ export async function deliverPendingPushes(): Promise<PushRunSummary> {
       summary.skipped += outcome.skipped.length;
       summary.removedTokens += outcome.deadTokens.length;
 
-      if (rows.length < CLAIM_LIMIT) break;
+      // Claiming more while Expo is down would only use up their attempts.
+      if (rows.length < limit || outcome.expoDown) break;
     }
   } catch (err) {
     console.error("Push delivery failed:", err instanceof Error ? err.message : err);
@@ -291,10 +404,15 @@ export async function deliverPendingPushes(): Promise<PushRunSummary> {
   return summary;
 }
 
+// The cron trigger's run (src/worker.ts): the one that clears a backlog.
+export function sweepPendingPushes(): Promise<PushRunSummary> {
+  return deliverPendingPushes(CRON_RUN);
+}
+
 // Call after creating notifications in an API handler. Sending happens after the response is
 // returned; the cron sweeper covers anything this misses.
 export function sendPushesInBackground(locals: App.Locals): void {
-  const task = deliverPendingPushes().then(() => undefined);
+  const task = deliverPendingPushes(REQUEST_RUN).then(() => undefined);
   const context = (locals as { cfContext?: { waitUntil(promise: Promise<unknown>): void } }).cfContext;
   context?.waitUntil(task);
 }

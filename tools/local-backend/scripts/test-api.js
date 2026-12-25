@@ -279,6 +279,105 @@ try {
       400,
     ));
 
+  // ---------- expenses with a friend: the direct group ----------
+  // Three new people: `anna` is friends with `ben` (who only has a username), not with `carl`.
+  const [anna, benno, carl] = await (async () => {
+    const ids = [];
+    for (const [i, name, username] of [[901, "Ann", "anna"], [902, "", "ben"], [903, "Carl", "carl"]]) {
+      await q(`insert into auth.users(id, email, email_confirmed_at, raw_user_meta_data) values ($1, $2, now(), '{"full_name": "New"}')`, [uid(i), email(i)]);
+      const [row] = await q(`update users set full_name = $2, username = $3 where auth_id = $1 returning id`, [uid(i), name, username]);
+      ids.push(Number(row.id));
+    }
+    await q(`insert into friendships(user_id_1, user_id_2, status) values ($1, $2, 'accepted')`, ids.slice(0, 2));
+    return ids;
+  })();
+  const withFriend = (me, friendId, extra = {}) => ({
+    description: "Lunch",
+    amount: 10,
+    paidByUserId: me,
+    splits: [{ userId: me, amount: 5 }, { userId: friendId, amount: 5 }],
+    friendId,
+    clientId: crypto.randomUUID(),
+    ...extra,
+  });
+  const groupsOf = (user) =>
+    q(
+      `select g.id::int, g.group_name name, g.type, array_agg(m.user_id::int order by m.id) members
+       from groups g left join group_members m on m.group_id = g.id where g.created_by = $1 group by g.id order by g.id`,
+      [user],
+    );
+  const expensesBy = async (user) => (await q(`select count(*)::int n from expenses where created_by = $1`, [user]))[0].n;
+
+  await check("refused first expense with a friend: right answer, no group or activity left behind", async () => {
+    for (const [body, status, code] of [
+      [withFriend(anna, carl), 403, "not_a_member"],
+      [withFriend(anna, 999999), 403, "not_a_member"],
+      [withFriend(anna, 1.5), 403, "not_a_member"],
+      [withFriend(anna, anna), 403, "not_a_member"],
+      [withFriend(anna, carl, { paidByUserId: 1 }), 403, "not_a_member"],
+      [withFriend(anna, benno, { paidByUserId: carl }), 400, "validation_failed"],
+      [withFriend(anna, benno, { splits: [{ userId: carl, amount: 10 }] }), 400, "validation_failed"],
+      [withFriend(anna, "x"), 400, "validation_failed"],
+    ]) {
+      const r = await api("POST", "/api/expenses", { user: 901, body });
+      assert.deepEqual([r.status, r.json.code], [status, code], JSON.stringify([body, r.json]));
+    }
+    assert.deepEqual(await groupsOf(anna), []);
+    assert.equal(await expensesBy(anna), 0);
+    assert.equal((await q(`select count(*)::int n from activity_log where actor_id = $1`, [anna]))[0].n, 0);
+  });
+  await check("simultaneous first expenses from both friends, with retries: one direct group, one expense each", async () => {
+    const [a, b] = [withFriend(anna, benno), withFriend(benno, anna)];
+    const answers = await Promise.all([a, b, a, b, a, b].map((body) => api("POST", "/api/expenses", { user: body === a ? 901 : 902, body })));
+    for (const r of answers) assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(new Set(answers.map((r) => r.json.expenseId)).size, 2);
+    const groups = [...(await groupsOf(anna)), ...(await groupsOf(benno))];
+    assert.equal(groups.length, 1);
+    const byAnn = groups[0].members[0] === anna;
+    assert.deepEqual(groups[0], { ...groups[0], name: byAnn ? "ben & Ann" : "Ann & ben", type: "other", members: byAnn ? [anna, benno] : [benno, anna] });
+  });
+  await check("activity of a first expense: the expense above the new group, once each", async () => {
+    await q(`insert into friendships(user_id_1, user_id_2, status) values ($1, $2, 'accepted')`, [carl, anna]);
+    assert.equal((await api("POST", "/api/expenses", { user: 903, body: withFriend(carl, anna) })).status, 200);
+    const r = await api("GET", "/api/activity", { user: 903 });
+    assert.deepEqual(r.json.activities.map((x) => [x.type, x.group, x.amount]), [["expense_added", "Ann & Carl", 10], ["group_created", "Ann & Carl", null]]);
+  });
+  await check("with several direct groups the oldest is used; larger shared groups never are", async () => {
+    const [{ id: first }] = await groupsOf(carl);
+    const [{ id: second }] = await q(`insert into groups(group_name, created_by) values ('Second', $1) returning id`, [carl]);
+    const [{ id: trio }] = await q(`insert into groups(group_name, created_by) values ('Trio', $1) returning id`, [carl]);
+    await q(`insert into group_members(user_id, group_id) values ($1, $3), ($2, $3), ($1, $4), ($2, $4), ($5, $4)`, [carl, anna, second, trio, benno]);
+    const use = async () => {
+      const r = await api("POST", "/api/expenses", { user: 903, body: withFriend(carl, anna) });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      return Number((await q(`select group_id from expenses where id = $1`, [r.json.expenseId]))[0].group_id);
+    };
+    assert.equal(await use(), first);
+    await q(`delete from group_members where group_id = $1 and user_id = $2`, [first, anna]);
+    assert.equal(await use(), Number(second));
+  });
+  await check("a retry after leaving the direct group → 409, no new group", async () => {
+    const body = withFriend(carl, anna);
+    assert.equal((await api("POST", "/api/expenses", { user: 903, body })).status, 200);
+    await q(`delete from group_members where user_id = $1`, [carl]);
+    const [groups0, n0] = [await groupsOf(carl), await expensesBy(carl)];
+    conflicts(await api("POST", "/api/expenses", { user: 903, body }));
+    // The database refuses this one with an error, on purpose.
+    assert.match(errors.pop(), /add_expense .*"23505"/);
+    assert.deepEqual([await groupsOf(carl), await expensesBy(carl)], [groups0, n0]);
+  });
+  await check("add_expense() is one request, and closed to anonymous callers", async () => {
+    state.calls.length = 0;
+    assert.equal((await api("POST", "/api/expenses", { user: 901, body: withFriend(anna, benno) })).status, 200);
+    const calls = state.calls.filter((c) => c.includes("/rest/v1") && !c.includes("push_notifications"));
+    assert.equal(calls.length, 1, calls.join());
+    assert.match(calls[0], /^POST .*\/rpc\/add_expense$/);
+    const [{ anon, signed_in }] = await q(
+      `select has_function_privilege('anon', p.oid, 'execute') anon, has_function_privilege('authenticated', p.oid, 'execute') signed_in from pg_proc p where proname = 'add_expense'`,
+    );
+    assert.deepEqual([anon, signed_in], [false, true]);
+  });
+
   // ---------- settlements ----------
   const [{ f: friendOf1 }] = await q(
     `select case when user_id_1=1 then user_id_2 else user_id_1 end f from friendships where status='accepted' and 1 in (user_id_1,user_id_2) limit 1`,
@@ -788,6 +887,265 @@ try {
     assert.equal(await total(), n0);
   });
 
+  // Settlements written straight through the database API, without record_settlement().
+  const insertRows = async (who, rows) => {
+    const r = await fetch(`${urls.rest}/settlements`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(who.n))}` },
+      body: JSON.stringify(rows),
+    });
+    return r.status === 201 ? "ok" : (await r.json()).code;
+  };
+  const settlement = (groupId, payer, payee, amount) => ({
+    ...(groupId === undefined ? {} : { group_id: groupId }),
+    payer_id: payer.id,
+    payee_id: payee.id,
+    amount,
+  });
+  const paidTo = async (payee, payer) =>
+    cents(
+      (
+        await q(
+          `select coalesce(sum(case when payer_id = $1 then amount else -amount end), 0) n
+          from settlements where payer_id in ($1, $2) and payee_id in ($1, $2)`,
+          [payer.id, payee.id],
+        )
+      )[0].n,
+    );
+  await check("settlements written together count each other", async () => {
+    const [a, b] = await newPeople("Abe", "Bea");
+    const g = await groupWith("Together", a, b);
+    await addDebt(g, b, a, 50);
+    for (const who of [a, b]) {
+      for (const [what, rows] of [
+        ["in a group", [settlement(g, b, a, 50), settlement(g, b, a, 50)]],
+        ["without a group", [settlement(null, b, a, 50), settlement(null, b, a, 50)]],
+        ["group left out", [settlement(undefined, b, a, 50), settlement(undefined, b, a, 50)]],
+        ["both", [settlement(g, b, a, 50), settlement(null, b, a, 50)]],
+        ["small amounts", Array(101).fill(settlement(g, b, a, 0.5))],
+        ["fractions of a cent", Array(2).fill(settlement(g, b, a, 0.004))],
+      ]) assert.equal(await insertRows(who, rows), "42501", what);
+    }
+    assert.equal(await settlementCount(a, b), 0);
+    assert.equal(await insertRows(b, [settlement(g, b, a, 20), settlement(g, b, a, 30)]), "ok");
+    assert.equal(await insertRows(b, settlement(g, b, a, 0.01)), "42501");
+    assert.equal(await paidTo(a, b), 5000);
+  });
+  await check("a settlement without a group only covers what is owed outside groups", async () => {
+    const [a, b] = await newPeople("Cal", "Dot");
+    const g = await groupWith("Outside", a, b);
+    await addDebt(g, b, a, 50);
+    assert.equal(await insertRows(b, settlement(null, b, a, 50)), "42501");
+    await oldPayment(a, b, 10); // now 10 is owed outside the group, 60 in total
+    assert.equal(await insertRows(b, settlement(null, b, a, 10.01)), "42501");
+    assert.equal(await insertRows(b, settlement(null, b, a, 10)), "ok");
+    assert.equal(await insertRows(b, settlement(null, b, a, 0.01)), "42501");
+    assert.equal(await insertRows(b, settlement(g, b, a, 50)), "ok");
+    assert.deepEqual((await look(a, b, [g])).inGroups, [0]);
+    assert.equal((await look(a, b, [g])).overall, 0);
+  });
+  await check("settlements at the same moment: together no more than what's owed", async () => {
+    for (const direct of [1, 2]) {
+      const [a, b] = await newPeople("Eli", "Flo");
+      const g = await groupWith("Moment", a, b);
+      await addDebt(g, b, a, 25);
+      // All direct, then every other one through the API.
+      const answers = await Promise.all(
+        Array.from({ length: 20 }, async (_, i) => {
+          if (i % direct === 0) return insertRows(i % 4 ? a : b, settlement(g, b, a, 10));
+          const r = await pay(a, b, 10);
+          return r.status === 200 ? "ok" : r.json.code;
+        }),
+      );
+      assert.ok(answers.every((x) => ["ok", "42501", "already_settled"].includes(x)), answers.join());
+      const total = await paidTo(a, b);
+      assert.ok(total <= 2500 && total >= 2000, String(total));
+    }
+  });
+  await check("paying everything works with shares of half a cent", async () => {
+    const [a, b] = await newPeople("Gia", "Hal");
+    const groups = [await groupWith("Half 1", a, b), await groupWith("Half 2", a, b)];
+    for (const g of groups) await addDebt(g, b, a, 5.005);
+    // 10.01 is owed and 5.01 in each group, so a cent goes back without a group.
+    const json = await paid(b, a, 100);
+    assert.deepEqual(recorded(json), [[groups[0], 5.01, b.id], [groups[1], 5.01, b.id], [null, 0.01, a.id]]);
+    assert.equal((await pay(b, a, 1)).json.code, "already_settled");
+  });
+  await check("the function behind the settlement check can't be called through the database API", async () => {
+    const [a] = await newPeople("Ida");
+    const call = (headers) =>
+      fetch(`${urls.rest}/rpc/check_new_settlement`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}`, ...headers },
+        body: JSON.stringify({ p_group_id: null, p_payer_id: 1, p_payee_id: 2, p_amount: 1 }),
+      });
+    assert.equal((await call({})).status, 404);
+    assert.equal((await call({ "content-profile": "private" })).status, 406);
+    const [{ anon }] = await q(`select has_function_privilege('anon', 'private.check_new_settlement(bigint, bigint, bigint, numeric)', 'execute') as anon`);
+    assert.equal(anon, false);
+  });
+
+  // ---------- amounts of an expense ----------
+  await check("an expense's shares and payer are real amounts that add up to the total", async () => {
+    const [a, b] = await newPeople("Jan", "Kim");
+    const g = await groupWith("Shares", a, b);
+    const call = async (method, path, body) => {
+      const r = await fetch(`${urls.rest}/${path}`, {
+        method,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}` },
+        body: JSON.stringify(body),
+      });
+      return r.ok ? "ok" : (await r.json()).code;
+    };
+    const create = (total, first, second) =>
+      call("POST", "rpc/create_expense", {
+        p_group_id: g,
+        p_description: "Shares",
+        p_amount: total,
+        p_paid_by: a.id,
+        p_splits: [{ user_id: a.id, amount: first }, { user_id: b.id, amount: second }],
+      });
+    const count = async () => (await q(`select count(*)::int n from expenses where group_id = $1`, [g]))[0].n;
+    for (const args of [[10, 20, -10], [10, 10, "NaN"], [10, "Infinity", 0], [10, 50, 50], [10, 5, 4.98], ["NaN", 5, 5], [-10, -5, -5], [0, 0, 0]]) {
+      assert.equal(await create(...args), "23514", args.join());
+    }
+    assert.equal(await count(), 0);
+    for (const args of [[10, 10, 0], [10, 3.33, 6.66], [10.01, 5.005, 5.005], [10, 5, 5]]) {
+      assert.equal(await create(...args), "ok", args.join());
+    }
+    assert.equal(await count(), 4);
+
+    const [{ id }] = await q(`select max(id) id from expenses where group_id = $1`, [g]);
+    for (const amount of ["NaN", -5, 99]) {
+      assert.equal(await call("PATCH", `expenses?id=eq.${id}`, { value_amout: amount }), "23514");
+      assert.equal(await call("PATCH", `paid_by?expense_id=eq.${id}`, { tot_paid: amount }), "23514");
+      assert.equal(await call("PATCH", `expense_split?expense_id=eq.${id}`, { amount_owed: amount }), "23514");
+      assert.equal(await call("POST", "expense_split", { expense_id: id, user_id: b.id, amount_owed: amount }), "23514");
+    }
+    assert.equal(await call("PATCH", `expenses?id=eq.${id}`, { description: "Renamed" }), "ok");
+    assert.equal((await look(a, b, [g])).overall, 0 + 6.66 + 5.01 + 5);
+  });
+  await check("shares added to one expense at the same moment still add up", async () => {
+    const [a, b] = await newPeople("Lou", "Mia");
+    const g = await groupWith("Same moment", a, b);
+    const [{ id }] = await q(`insert into expenses(group_id, description, value_amout, created_by) values ($1, 'x', 10, $2) returning id`, [g, a.id]);
+    const add = () =>
+      fetch(`${urls.rest}/expense_split`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}` },
+        body: JSON.stringify({ expense_id: id, user_id: b.id, amount_owed: 10 }),
+      });
+    const answers = await Promise.all(Array.from({ length: 10 }, add));
+    assert.equal(answers.filter((r) => r.ok).length, 1);
+  });
+
+  await check("settlements inserted through the database API: only what's owed, by the one who owes it", async () => {
+    const [a, b, c, outsider] = await newPeople("Abe", "Bea", "Cal", "Dot");
+    const g = await groupWith("Direct", a, b, c);
+    const g2 = await groupWith("Direct 2", a, b);
+    await addDebt(g, b, a, 30);
+    await addDebt(g, c, b, 9);
+    await addDebt(g2, a, b, 10);
+    const insert = async (who, rows) => {
+      const r = await fetch(`${urls.rest}/settlements`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(who.n))}` },
+        body: JSON.stringify(rows),
+      });
+      return r.status === 201 ? "ok" : (await r.json()).code;
+    };
+    const row = (group_id, payer, payee, amount) => ({ group_id, payer_id: payer.id, payee_id: payee.id, amount });
+    const total = async () => (await q(`select count(*)::int n from settlements`))[0].n;
+    const n0 = await total();
+    for (const [what, who, refused] of [
+      ["a cent too much", a, row(g, b, a, 30.01)],
+      ["the wrong direction", a, row(g, a, b, 1)],
+      ["the wrong direction, by the other person", b, row(g, a, b, 1)],
+      ["more than the overall balance, without a group", a, row(null, b, a, 20.01)],
+      ["a group where it's the other way round", a, row(g2, b, a, 1)],
+      ["someone else's debt", a, row(g, c, b, 9)],
+      ["someone outside the group", outsider, row(g, b, a, 1)],
+      ["someone who owes nothing", a, row(g, c, a, 1)],
+      ["themselves", a, row(g, a, a, 1)],
+      ["one good and one bad row", a, [row(g, b, a, 1), row(g, b, a, 31)]],
+    ]) assert.equal(await insert(who, refused), "42501", what);
+    assert.equal(await total(), n0);
+
+    assert.equal(await insert(a, row(g, b, a, 12)), "ok"); // by the one who is owed
+    assert.equal(await insert(b, row(g, b, a, 18.01)), "42501"); // the first one counts
+    assert.equal(await insert(b, row(g, b, a, 18)), "ok"); // by the one who owes
+    assert.equal(await insert(a, row(null, a, b, 10.01)), "42501");
+    assert.equal(await insert(a, row(g2, a, b, 10)), "ok");
+    assert.equal(await total(), n0 + 3);
+  });
+  await check("the function behind the balance check can't be called through the database API", async () => {
+    const [a, b] = await newPeople("Eli", "Flo");
+    const call = (headers) =>
+      fetch(`${urls.rest}/rpc/my_balances_with`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}`, ...headers },
+        body: JSON.stringify({ p_other_id: b.id }),
+      });
+    assert.equal((await call({})).status, 404);
+    assert.equal((await call({ "content-profile": "private" })).status, 406);
+    const [grants] = await q(
+      `select has_function_privilege('anon', f, 'execute') as anon, has_schema_privilege('anon', 'private', 'usage') as anon_schema,
+        (select prosecdef and proconfig = array['search_path=""'] from pg_proc where oid = f) as safe
+      from (select 'private.my_balances_with(bigint, bigint)'::regprocedure as f) x`,
+    );
+    assert.deepEqual(grants, { anon: false, anon_schema: false, safe: true });
+  });
+  await check("a payment reads the balances once, and once more for each settlement it writes", async () => {
+    const [a, b] = await newPeople("Gia", "Hank");
+    for (let i = 0; i < 12; i++) await addDebt(await groupWith(`Many ${i}`, a, b), b, a, 5 + i);
+    await db.query("begin");
+    try {
+      await db.query("set local track_functions = 'all'");
+      await db.query("set local role authenticated");
+      await db.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(a.n), role: "authenticated" })]);
+      assert.equal((await q(`select * from record_settlement($1, 1000)`, [b.id])).length, 12);
+      await db.query("reset role");
+      const calls = await q(
+        `select proname, pg_stat_get_xact_function_calls(oid)::int as n from pg_proc
+        where proname in ('my_balances_with', 'get_friend_balances') and pg_stat_get_xact_function_calls(oid) > 0`,
+      );
+      assert.deepEqual(calls, [{ proname: "my_balances_with", n: 13 }]);
+    } finally {
+      await db.query("rollback");
+    }
+  });
+  await check("20 payments at the same moment: together no more than what's owed", async () => {
+    const [a, b] = await newPeople("Ike", "Jan");
+    const groups = [await groupWith("T1", a, b), await groupWith("T2", a, b)];
+    await addDebt(groups[0], b, a, 25);
+    await addDebt(groups[1], b, a, 10);
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? pay(a, b, 3) : pay(b, a, 3))));
+    for (const r of answers) assert.ok(r.status === 200 || r.json.code === "already_settled", JSON.stringify(r.json));
+    assert.equal(answers.filter((r) => r.status === 200).length, 12); // 11 x 3 and the last 2
+    const [{ paid: sum }] = await q(`select sum(amount) as paid from settlements where payer_id = $1 and payee_id = $2`, [b.id, a.id]);
+    assert.equal(cents(sum), 3500);
+    assert.deepEqual((await look(a, b, groups)).inGroups, [0, 0]);
+  });
+  await check("a connection lost during a payment leaves nothing; the retry records it once", async () => {
+    const [a, b] = await newPeople("Kay", "Leo");
+    for (let i = 0; i < 3; i++) await addDebt(await groupWith(`Lost ${i}`, a, b), b, a, 10);
+    const clientId = crypto.randomUUID();
+    const lost = await connect();
+    lost.on("error", () => {});
+    await lost.query("begin");
+    await lost.query("set local role authenticated");
+    await lost.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(a.n), role: "authenticated" })]);
+    assert.equal((await lost.query(`select * from record_settlement($1, 30, null, null, $2, 'x')`, [b.id, clientId])).rows.length, 3);
+    const retry = pay(a, b, 30, { clientId }); // waits for the first one
+    await sleep(100);
+    lost.connection.stream.destroy();
+    const first = await retry;
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    assert.equal(first.json.settlements.length, 3);
+    assert.deepEqual((await pay(a, b, 30, { clientId })).json, first.json);
+    assert.equal(await settlementCount(a, b), 3);
+  });
+
   // ---------- settling up: random histories ----------
   // Straight in SQL, each history in a transaction that is rolled back, against a second implementation
   // of the rules in JavaScript, in cents.
@@ -986,6 +1344,73 @@ try {
     assert.match(d.json.monthlyOverview.map((m) => m.name).join(), /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(,|$)/);
   });
 
+  // ---------- Supabase failing ----------
+  await check("a failed query is a 500, never empty data, not found or signed out", async () => {
+    const paths = [
+      "/api/account", "/api/notifications", "/api/dashboard", "/api/activity", "/api/groups", `/api/groups/${gid}`, "/api/groups/invites",
+      `/api/groups/${gid}/invites`, "/api/friends", "/api/settls", "/api/balances/summary", "/api/users?q=User", `/api/users?q=${email(12)}`,
+    ];
+    const [{ friend }] = await q(
+      `select case when user_id_1=1 then user_id_2 else user_id_1 end friend from friendships where status='accepted' and 1 in (user_id_1,user_id_2) limit 1`,
+    );
+    paths.push(`/api/friends/${friend}`);
+    const wrong = [];
+    try {
+      for (const p of paths) {
+        // Fail the first call, then only the second, and so on, until none is left to fail.
+        for (let nth = 0, hit = true; hit; nth++) {
+          let n = 0;
+          hit = false;
+          state.fault = (_, url) => {
+            if (!url.pathname.startsWith("/rest/v1") || n++ !== nth) return;
+            hit = true;
+            return Response.json({ code: "57014", message: "canceling statement due to statement timeout" }, { status: 500 });
+          };
+          const r = await api("GET", p, { user: 1 });
+          if (hit ? r.status !== 500 || r.json.code !== "server_error" : r.status !== 200) wrong.push(`${p} call ${nth}: ${r.status} ${r.json.code}`);
+        }
+      }
+    } finally {
+      state.fault = undefined;
+    }
+    assert.deepEqual(wrong, []);
+  });
+  await check("an id that can't exist is a 4xx, not a failed query", async () => {
+    const got = [];
+    for (const [method, p, body] of [
+      ["GET", "/api/groups/1.5"], ["GET", "/api/groups/1e30/invites"], ["GET", "/api/friends/1.5"],
+      ["POST", "/api/friendships", { userId: 1.5 }], ["PATCH", "/api/groups/invites/1.5", { action: "accept" }],
+    ]) got.push((await api(method, p, { user: 1, body })).status);
+    assert.deepEqual(got, [404, 403, 400, 400, 400]);
+  });
+  await check("a read is tried once more when Supabase is briefly unavailable, a change isn't", async () => {
+    const seen = {};
+    state.fault = (request, url) => {
+      const key = `${request.method} ${url.pathname}`;
+      seen[key] = (seen[key] ?? 0) + 1;
+      if (seen[key] === 1) return Response.json({ message: "unavailable" }, { status: 503 });
+    };
+    try {
+      assert.equal((await api("GET", "/api/groups", { user: 1 })).status, 200);
+      assert.equal((await api("POST", "/api/groups", { user: 1, body: { name: "Never saved" } })).status, 500);
+      assert.equal(seen["POST /rest/v1/groups"], 1);
+    } finally {
+      state.fault = undefined;
+    }
+  });
+  await check("no answer from Supabase: a 500 before the app gives up at 15 s", async () => {
+    state.fault = (_, url) => (url.pathname.startsWith("/rest/v1") ? new Promise(() => {}) : undefined);
+    try {
+      const started = Date.now();
+      const r = await api("GET", "/api/groups", { user: 1 });
+      assert.equal(r.status, 500);
+      assert.equal(r.json.code, "server_error");
+      assert.ok(Date.now() - started < 14_000, `${Date.now() - started} ms`);
+    } finally {
+      state.fault = undefined;
+    }
+  });
+
   // ---------- unknown routes ----------
   // Receipts are read on the phone; the endpoint that read them on the server is gone.
   await check("receipt scanning is gone: 404 JSON", async () => {
@@ -1006,6 +1431,86 @@ try {
     const [{ push_state }] = await q(`select push_state from notifications where id=$1`, [id]);
     assert.equal(push_state, "sent");
     assert.ok(state.expo.flatMap((c) => c.body).some((m) => /friend request/.test(m.body)));
+  });
+
+  // Queues n notifications for one person with this many devices, and removes them all afterwards.
+  const withQueue = async ({ n, devices, person = other }, fn) => {
+    const kept = await q(`delete from push_tokens where user_id=$1 returning token, platform`, [person]);
+    await q(`insert into push_tokens(user_id, token, platform) select $1, 'ExponentPushToken[queue-' || i || ']', 'ios' from generate_series(1, $2::int) i`, [person, devices]);
+    const [{ last }] = await q(`select coalesce(max(id), 0)::bigint as last from notifications`);
+    await q(`insert into notifications(user_id, actor_id, type, payload) select $1, 1, 'friend_request', '{}' from generate_series(1, $2::int)`, [person, n]);
+    state.expo.length = state.calls.length = 0;
+    const count = async () => {
+      const rows = await q(`select push_state, count(*)::int n from notifications where id > $1 group by 1`, [last]);
+      return Object.fromEntries(rows.map((r) => [r.push_state, r.n]));
+    };
+    try {
+      await fn({ count, last });
+    } finally {
+      state.answerExpo = null;
+      await q(`delete from notifications where id > $1`, [last]);
+      await q(`delete from push_tokens where user_id=$1`, [person]);
+      for (const t of kept) await q(`insert into push_tokens(user_id, token, platform) values ($1, $2, $3)`, [person, t.token, t.platform]);
+    }
+  };
+  const sentOnce = () => {
+    const keys = state.expo.flatMap((c) => c.body).map((m) => `${m.to} ${m.data.notificationId}`);
+    assert.equal(new Set(keys).size, keys.length, "a push was sent twice");
+    return keys.length;
+  };
+  await check("an empty cron run is one request", async () => {
+    await q(`update notifications set push_state = 'skipped' where push_state in ('pending', 'sending')`);
+    state.calls.length = 0;
+    await H.scheduled();
+    assert.equal(state.calls.length, 1, state.calls.join());
+  });
+  await check("cron: 10 devices each stays under 50 requests and 600 messages a second, nothing twice", async () => {
+    await withQueue({ n: 300, devices: 10 }, async ({ count }) => {
+      await H.scheduled();
+      assert.ok(state.calls.length <= 48, `${state.calls.length} requests`);
+      assert.equal(sentOnce(), 2000);
+      assert.deepEqual(await count(), { sent: 200, pending: 100 });
+      for (const { at } of state.expo) {
+        const second = state.expo.filter((c) => c.at >= at && c.at < at + 1000).reduce((n, c) => n + c.body.length, 0);
+        assert.ok(second <= 600, `${second} messages in a second`);
+      }
+    });
+  });
+  await check("cron stops after one round when Expo is down, and the rest keeps its attempts", async () => {
+    await withQueue({ n: 300, devices: 1 }, async ({ count, last }) => {
+      state.answerExpo = () => Response.json({ errors: [{ code: "TOO_MANY_REQUESTS" }] }, { status: 429 });
+      await H.scheduled();
+      assert.equal(state.expo.length, 1);
+      assert.deepEqual(await count(), { pending: 300 });
+      const [{ n }] = await q(`select count(*)::int n from notifications where id > $1 and push_attempts = 1`, [last]);
+      assert.equal(n, 100);
+    });
+  });
+  await check("a request sends a small part of a backlog", async () => {
+    await withQueue({ n: 300, devices: 1 }, async ({ count }) => {
+      const r = await api("POST", "/api/expenses", { user: 1, body: { ...taxi, clientId: crypto.randomUUID() } });
+      assert.equal(r.status, 200);
+      await sleep(6000);
+      const pushCalls = state.calls.filter((c) => /exp\.host|push_notifications/.test(c)).length;
+      assert.ok(pushCalls <= 14, `${pushCalls} requests`);
+      assert.ok(sentOnce() <= 200);
+      assert.equal((await count()).sending, undefined);
+    });
+  });
+  await check("a claim settles at most 5,000 that can't be sent and never returns the others", async () => {
+    await withQueue({ n: 0, devices: 1 }, async ({ count, last }) => {
+      await q(`insert into notifications(user_id, actor_id, type, payload, read, created_at)
+        select $1, 1, 'friend_request', '{}', i % 2 = 0, case when i % 2 = 0 then now() else now() - interval '2 days' end from generate_series(1, 6000) i`, [other]);
+      await q(`insert into notifications(user_id, actor_id, type, payload, push_state, push_attempts, push_claimed_at)
+        values ($1, 1, 'friend_request', '{}', 'sending', 3, now() - interval '6 minutes')`, [other]);
+      const [{ id }] = await q(`insert into notifications(user_id, actor_id, type, payload) values ($1, 1, 'friend_request', '{}') returning id`, [other]);
+      const claim = async () => (await q(`select notification_id from claim_push_notifications(500)`)).map((r) => String(r.notification_id));
+      assert.deepEqual(await claim(), [String(id)]);
+      assert.deepEqual(await count(), { skipped: 5000, pending: 1000, sending: 2 });
+      assert.deepEqual(await claim(), []);
+      assert.deepEqual(await count(), { skipped: 6000, failed: 1, sending: 1 });
+      assert.equal((await q(`select push_attempts from notifications where id=$1 and id > $2`, [id, last]))[0].push_attempts, 1);
+    });
   });
 
   // ---------- account deletion ----------

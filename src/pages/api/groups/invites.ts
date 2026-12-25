@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { getApiSession, getUsersByIds } from "@/lib/database";
+import { dataOrThrow, getApiSession, getUsersByIds } from "@/lib/database";
 import { json, jsonError, unauthorized } from "@/lib/http";
 
 // Pending group invites for the current user
@@ -26,8 +26,8 @@ export const GET: APIRoute = async ({ locals }) => {
 
   let groupNames = new Map<number, string>();
   if (groupIds.length > 0) {
-    const { data: g } = await supabase.from("groups").select("id, group_name").in("id", groupIds);
-    for (const row of g ?? []) groupNames.set(row.id, row.group_name);
+    const result = await supabase.from("groups").select("id, group_name").in("id", groupIds);
+    for (const row of dataOrThrow("groups", result)) groupNames.set(row.id, row.group_name);
   }
 
   const users = await getUsersByIds(supabase, inviterIds);

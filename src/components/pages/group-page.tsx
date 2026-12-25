@@ -83,26 +83,42 @@ function initialOf(name: string) {
   return name.charAt(0).toUpperCase()
 }
 
+// Another group is a new page: its own data, dialogs and requests, nothing left from the previous one.
 export function GroupDetail({ id }: { id: string }) {
+  return <GroupDetailContent key={id} id={id} />
+}
+
+function GroupDetailContent({ id }: { id: string }) {
   const [data, setData] = React.useState<GroupDetailData | null>(null)
-  const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState<string | null>(null)
+  const [failed, setFailed] = React.useState(false)
   const [expenseOpen, setExpenseOpen] = React.useState(false)
   const [settlOpen, setSettlOpen] = React.useState(false)
   const [inviteOpen, setInviteOpen] = React.useState(false)
 
+  // The data as it was when the open dialog was opened. A refetch that finishes while a dialog is open
+  // must not empty a half-filled form or move another person under the cursor.
+  const [dialogData, setDialogData] = React.useState<GroupDetailData | null>(null)
+  const openDialog = (setOpen: (open: boolean) => void) => {
+    setDialogData(data)
+    setOpen(true)
+  }
+
+  // Also refetches in place: what's on screen stays until the new data is there. Requests can overlap,
+  // so an answer older than the one shown is dropped, and only the last request can report a failure.
+  const lastRequest = React.useRef(0)
+  const shownRequest = React.useRef(0)
   const load = React.useCallback(async () => {
-    setLoading(true)
-    setError(null)
+    const request = ++lastRequest.current
+    setFailed(false)
     try {
       const res = await fetch(`/api/groups/${id}`)
       if (!res.ok) throw new Error("Failed to load group")
       const json = await res.json()
+      if (request < shownRequest.current) return
+      shownRequest.current = request
       setData(json)
     } catch {
-      setError("Could not load this group.")
-    } finally {
-      setLoading(false)
+      if (request === lastRequest.current) setFailed(true)
     }
   }, [id])
 
@@ -131,15 +147,14 @@ export function GroupDetail({ id }: { id: string }) {
     }
   }
 
-  const expenseMembers = data
-    ? data.members.map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined }))
-    : []
+  const dialogMembers = React.useMemo(
+    () => (dialogData?.members ?? []).map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined })),
+    [dialogData]
+  )
 
-  const settlTargets = data
-    ? data.members
-        .filter((m) => m.balanceWithYou !== 0)
-        .map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined, amount: Math.abs(m.balanceWithYou) }))
-    : []
+  const settlTargets = (dialogData?.members ?? [])
+    .filter((m) => m.balanceWithYou !== 0)
+    .map((m) => ({ id: m.id, name: m.name, avatar: m.avatar ?? undefined, amount: Math.abs(m.balanceWithYou) }))
 
   const history = React.useMemo(() => {
     if (!data) return []
@@ -170,28 +185,30 @@ export function GroupDetail({ id }: { id: string }) {
     {
       label: "Add expense",
       icon: <Receipt className="size-4" />,
-      onClick: () => setExpenseOpen(true),
+      onClick: () => openDialog(setExpenseOpen),
     },
     {
       label: "Invite",
       icon: <UserPlus className="size-4" />,
-      onClick: () => setInviteOpen(true),
+      onClick: () => openDialog(setInviteOpen),
     },
     {
       label: "Settl Up",
       icon: <HandCoins className="size-4" />,
       variant: "primary" as const,
-      onClick: () => setSettlOpen(true),
+      onClick: () => openDialog(setSettlOpen),
     },
   ]
 
   return (
     <>
-      {loading && <p className="mt-8 text-sm text-muted-foreground">Loading...</p>}
+      {!data && !failed && <p className="mt-8 text-sm text-muted-foreground">Loading...</p>}
 
-      {!loading && error && (
-        <div className="mt-8 flex flex-col items-start gap-3">
-          <p className="text-sm text-red-400">{error}</p>
+      {failed && (
+        <div role="alert" className="mt-8 flex flex-col items-start gap-3">
+          <p className="text-sm text-red-400">
+            {data ? "Could not refresh this group. What you see may be out of date." : "Could not load this group."}
+          </p>
           <button
             type="button"
             onClick={load}
@@ -202,7 +219,7 @@ export function GroupDetail({ id }: { id: string }) {
         </div>
       )}
 
-      {!loading && !error && data && group && (
+      {data && group && (
         <>
           {/* About Section */}
           <Card className="relative mt-8 bg-card/70 text-card-foreground border-border shadow-sm backdrop-blur-xl overflow-hidden">
@@ -385,23 +402,22 @@ export function GroupDetail({ id }: { id: string }) {
             open={expenseOpen}
             onClose={() => setExpenseOpen(false)}
             groupId={group.id}
-            members={expenseMembers}
+            members={dialogMembers}
             onCreated={load}
           />
           <SettlUpModal
             open={settlOpen}
-            onClose={() => {
-              setSettlOpen(false)
-              load()
-            }}
+            onClose={() => setSettlOpen(false)}
             groupId={group.id}
             targets={settlTargets}
+            onCompleted={load}
+            onFailed={load}
           />
           <InviteMemberModal
             open={inviteOpen}
             onClose={() => setInviteOpen(false)}
             groupId={group.id}
-            members={expenseMembers}
+            members={dialogMembers}
           />
         </>
       )}

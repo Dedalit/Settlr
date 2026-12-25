@@ -20,6 +20,9 @@ export function AddFriendModal({ open, onClose }: { open: boolean; onClose: () =
   const [debounced, setDebounced] = React.useState("")
   const [results, setResults] = React.useState<SearchUser[]>([])
   const [loading, setLoading] = React.useState(false)
+  const [searchFailed, setSearchFailed] = React.useState(false)
+  // Changed by Retry, to search again
+  const [attempt, setAttempt] = React.useState(0)
   const [sentIds, setSentIds] = React.useState<Set<string>>(new Set())
   const [sendingId, setSendingId] = React.useState<string | null>(null)
 
@@ -43,6 +46,7 @@ export function AddFriendModal({ open, onClose }: { open: boolean; onClose: () =
       return
     }
     setLoading(true)
+    setSearchFailed(false)
     fetch(`/api/users?q=${encodeURIComponent(q)}`)
       .then((res) => {
         if (!res.ok) throw new Error("Search failed")
@@ -53,12 +57,14 @@ export function AddFriendModal({ open, onClose }: { open: boolean; onClose: () =
         setResults(data.users ?? [])
       })
       .catch(() => {
-        if (requestId.current === id) setResults([])
+        if (requestId.current !== id) return
+        setResults([])
+        setSearchFailed(true)
       })
       .finally(() => {
         if (requestId.current === id) setLoading(false)
       })
-  }, [debounced, open])
+  }, [debounced, open, attempt])
 
   const sendRequest = async (user: SearchUser) => {
     setSendingId(user.id)
@@ -107,7 +113,15 @@ export function AddFriendModal({ open, onClose }: { open: boolean; onClose: () =
             Loading...
           </p>
         )}
-        {hasQuery && !loading && results.length === 0 && (
+        {hasQuery && !loading && searchFailed && (
+          <div className="py-6 text-center">
+            <p className="text-sm text-muted-foreground">Couldn't search right now.</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {hasQuery && !loading && !searchFailed && results.length === 0 && (
           <p className="py-6 text-center text-sm text-muted-foreground">No users found</p>
         )}
         {results.map((user) => (

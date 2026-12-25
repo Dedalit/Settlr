@@ -75,7 +75,7 @@ function generate({ users: U, groups: G, expensesPerGroup: E, seed, now }) {
       if (!who.length) who.push(pick(m));
       let left = cents;
       who.forEach((u, i) => {
-        const share = i === who.length - 1 ? left : rnd() < 0.5 ? Math.floor(cents / who.length) : int(0, left);
+        const share = i === who.length - 1 ? left : rnd() < 0.5 ? Math.min(left, Math.floor(cents / who.length)) : int(0, left);
         left -= share;
         splits.push([id, u, (share / 100).toFixed(2)]);
       });

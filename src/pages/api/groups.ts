@@ -56,7 +56,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return jsonError(500, "server_error", error?.message || "Could not create group");
   }
 
-  await supabase.from("group_members").insert({ user_id: me, group_id: group.id });
+  // Without this row the group is in nobody's list, so it doesn't count as created.
+  const { error: memberError } = await supabase.from("group_members").insert({ user_id: me, group_id: group.id });
+  if (memberError) {
+    console.error("group_members insert failed:", memberError.message);
+    return jsonError(500, "server_error", "Could not create group");
+  }
   await logActivity(supabase, me, "group_created", group.id, {});
 
   return json({ success: true, group: { id: group.id, name: group.group_name } });

@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from "astro";
-import { displayName, getApiSession, getFriendBalances } from "@/lib/database";
+import { dataOrThrow, displayName, getApiSession, getFriendBalances } from "@/lib/database";
 import { json, unauthorized } from "@/lib/http";
 
 export const GET: APIRoute = async ({ locals }) => {
@@ -9,7 +9,7 @@ export const GET: APIRoute = async ({ locals }) => {
   if (!session) return unauthorized();
   const { supabase, me } = session;
 
-  const [{ data: friendships }, friendBalances] = await Promise.all([
+  const [friendshipResult, friendBalances] = await Promise.all([
     supabase
       .from("friendships")
       .select("id, user_id_1, user_id_2, status")
@@ -17,8 +17,9 @@ export const GET: APIRoute = async ({ locals }) => {
     getFriendBalances(supabase),
   ]);
 
-  const accepted = (friendships ?? []).filter((f) => f.status === "accepted");
-  const pendingIncoming = (friendships ?? []).filter((f) => f.status === "pending" && f.user_id_2 === me);
+  const friendships = dataOrThrow("friendships", friendshipResult);
+  const accepted = friendships.filter((f) => f.status === "accepted");
+  const pendingIncoming = friendships.filter((f) => f.status === "pending" && f.user_id_2 === me);
 
   const friendIds = accepted.map((f) => (f.user_id_1 === me ? f.user_id_2 : f.user_id_1));
   const friendshipIds = new Map(accepted.map((f) => [f.user_id_1 === me ? f.user_id_2 : f.user_id_1, f.id]));
@@ -27,11 +28,11 @@ export const GET: APIRoute = async ({ locals }) => {
   const allIds = [...new Set([...friendIds, ...requestorIds])];
   const users: Record<number, any> = {};
   if (allIds.length > 0) {
-    const { data } = await supabase
+    const result = await supabase
       .from("users")
       .select("id, full_name, username, avatar_url")
       .in("id", allIds);
-    for (const u of data ?? []) {
+    for (const u of dataOrThrow("users", result)) {
       users[u.id] = {
         id: u.id,
         name: displayName(u),

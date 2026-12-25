@@ -1,10 +1,7 @@
 -- Push notifications for the mobile app.
 --
--- DRAFT. Not applied anywhere. Order of release:
---   1. Deploy the web code that handles `expense_added` notifications in the activity feed. The push
---      sender in the same deploy does nothing until this file is applied and its secrets are set.
---   2. Apply this file as a migration.
---   3. Set the Worker secrets SUPABASE_SECRET_KEY and EXPO_ACCESS_TOKEN.
+-- Applied on 2026-12-14, after deploying the web code that knows `expense_added` notifications (PR #21).
+-- Nothing is sent until the Worker secrets SUPABASE_SECRET_KEY and EXPO_ACCESS_TOKEN are set.
 --
 -- What it does:
 --   * push_tokens: the Expo push tokens of each person's devices, registered through functions.
