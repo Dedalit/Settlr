@@ -92,7 +92,10 @@ const items = Array.from({ length: 14 }, (_, i) => ({
 </div>
 
 <style is:global>
-  .lavalamp-bg { background: linear-gradient(135deg, #7161EF, #3B2991, #1E1463, #4C32A8); background-size: 400% 400%; animation: gradientShift 12s ease infinite; }
+  /* The gradient is a strip 4 screens wide that slides sideways: only transform is animated, so nothing is repainted.
+     `clip` (over the `overflow-hidden` class, the fallback) keeps the strip from being scrolled into view. */
+  .lavalamp-bg { background: #3B2991; isolation: isolate; overflow: clip; }
+  .lavalamp-bg::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 400%; z-index: -1; pointer-events: none; background: linear-gradient(135deg, #7161EF, #3B2991, #1E1463, #4C32A8) 0 50% / 100% 400%; animation: gradientShift 12s ease infinite; }
   .lava-blob { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.55; pointer-events: none; z-index: 10; }
   .blob-1 { top: 15%; left: 15%; width: 420px; height: 420px; background: #8B5CF6; animation: float1 14s ease-in-out infinite alternate; }
   .blob-2 { bottom: 10%; right: 15%; width: 480px; height: 480px; background: #4F46E5; animation: float2 18s ease-in-out infinite alternate; }
@@ -101,7 +104,7 @@ const items = Array.from({ length: 14 }, (_, i) => ({
 
   @keyframes fall { 0% { transform: translateY(0vh); opacity: 0; } 10%, 90% { opacity: 1; } 100% { transform: translateY(125vh); opacity: 0; } }
   @keyframes rotateItem { 0% { transform: rotate(0deg); } 100% { transform: rotate(var(--rot-direction, 360deg)); } }
-  @keyframes gradientShift { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+  @keyframes gradientShift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-75%); } }
   @keyframes float1 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(120px, -80px) scale(1.2); } 100% { transform: translate(-60px, 100px) scale(0.9); } }
   @keyframes float2 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-100px, 90px) scale(1.1); } 100% { transform: translate(80px, -120px) scale(0.95); } }
 </style>
