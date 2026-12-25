@@ -7,6 +7,7 @@ import { CardActionsMenu } from "@/components/card-actions-menu"
 import { AddFriendModal } from "@/components/modals/add-friend-modal"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { getJson, sharedGet } from "@/lib/shared-get"
 import { Users, ArrowUpRight, ArrowDownRight, UserPlus, Trash2, Check, Loader2 } from "lucide-react"
 
 interface Friend {
@@ -26,6 +27,11 @@ interface FriendRequest {
   name: string
   username?: string
   avatar: string
+}
+
+interface FriendsResponse {
+  friends?: Friend[]
+  requests?: FriendRequest[]
 }
 
 function timeAgo(iso: string) {
@@ -56,11 +62,9 @@ export function Friends() {
   const [error, setError] = React.useState(false)
   const [busyId, setBusyId] = React.useState<string | null>(null)
 
-  const load = React.useCallback(async () => {
+  const show = React.useCallback(async (request: Promise<FriendsResponse>) => {
     try {
-      const res = await fetch("/api/friends")
-      if (!res.ok) throw new Error("Failed to load friends")
-      const data = await res.json()
+      const data = await request
       setFriends(data.friends ?? [])
       setRequests(data.requests ?? [])
       setError(false)
@@ -72,8 +76,10 @@ export function Friends() {
   }, [])
 
   React.useEffect(() => {
-    load()
-  }, [load])
+    show(sharedGet("/api/friends"))
+  }, [show])
+
+  const load = () => show(getJson("/api/friends"))
 
   const handleDelete = async (friend: Friend) => {
     try {
