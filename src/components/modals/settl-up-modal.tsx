@@ -19,9 +19,11 @@ interface SettlUpModalProps {
   groupId?: number | null
   targets: SettlTarget[]
   onCompleted?: () => void
+  // Refused, or no answer: it may have been recorded anyway, or the balance shown is out of date.
+  onFailed?: () => void
 }
 
-export function SettlUpModal({ open, onClose, groupId, targets, onCompleted }: SettlUpModalProps) {
+export function SettlUpModal({ open, onClose, groupId, targets, onCompleted, onFailed }: SettlUpModalProps) {
   const [selected, setSelected] = React.useState(0)
   const [submitting, setSubmitting] = React.useState(false)
 
@@ -56,9 +58,11 @@ export function SettlUpModal({ open, onClose, groupId, targets, onCompleted }: S
         onClose()
       } else {
         window.alert(data.message ?? "Couldn't complete the settlement. Please try again.")
+        onFailed?.()
       }
     } catch {
       window.alert("Couldn't complete the settlement. Please try again.")
+      onFailed?.()
     } finally {
       setSubmitting(false)
     }
