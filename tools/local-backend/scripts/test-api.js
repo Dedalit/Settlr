@@ -788,6 +788,113 @@ try {
     assert.equal(await total(), n0);
   });
 
+  await check("settlements inserted through the database API: only what's owed, by the one who owes it", async () => {
+    const [a, b, c, outsider] = await newPeople("Abe", "Bea", "Cal", "Dot");
+    const g = await groupWith("Direct", a, b, c);
+    const g2 = await groupWith("Direct 2", a, b);
+    await addDebt(g, b, a, 30);
+    await addDebt(g, c, b, 9);
+    await addDebt(g2, a, b, 10);
+    const insert = async (who, rows) => {
+      const r = await fetch(`${urls.rest}/settlements`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(who.n))}` },
+        body: JSON.stringify(rows),
+      });
+      return r.status === 201 ? "ok" : (await r.json()).code;
+    };
+    const row = (group_id, payer, payee, amount) => ({ group_id, payer_id: payer.id, payee_id: payee.id, amount });
+    const total = async () => (await q(`select count(*)::int n from settlements`))[0].n;
+    const n0 = await total();
+    for (const [what, who, refused] of [
+      ["a cent too much", a, row(g, b, a, 30.01)],
+      ["the wrong direction", a, row(g, a, b, 1)],
+      ["the wrong direction, by the other person", b, row(g, a, b, 1)],
+      ["more than the overall balance, without a group", a, row(null, b, a, 20.01)],
+      ["a group where it's the other way round", a, row(g2, b, a, 1)],
+      ["someone else's debt", a, row(g, c, b, 9)],
+      ["someone outside the group", outsider, row(g, b, a, 1)],
+      ["someone who owes nothing", a, row(g, c, a, 1)],
+      ["themselves", a, row(g, a, a, 1)],
+      ["one good and one bad row", a, [row(g, b, a, 1), row(g, b, a, 31)]],
+    ]) assert.equal(await insert(who, refused), "42501", what);
+    assert.equal(await total(), n0);
+
+    assert.equal(await insert(a, row(g, b, a, 12)), "ok"); // by the one who is owed
+    assert.equal(await insert(b, row(g, b, a, 18.01)), "42501"); // the first one counts
+    assert.equal(await insert(b, row(g, b, a, 18)), "ok"); // by the one who owes
+    assert.equal(await insert(a, row(null, a, b, 10.01)), "42501");
+    assert.equal(await insert(a, row(null, a, b, 10)), "ok");
+    assert.equal(await total(), n0 + 3);
+  });
+  await check("the function behind the balance check can't be called through the database API", async () => {
+    const [a, b] = await newPeople("Eli", "Flo");
+    const call = (headers) =>
+      fetch(`${urls.rest}/rpc/my_balances_with`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}`, ...headers },
+        body: JSON.stringify({ p_other_id: b.id }),
+      });
+    assert.equal((await call({})).status, 404);
+    assert.equal((await call({ "content-profile": "private" })).status, 406);
+    const [grants] = await q(
+      `select has_function_privilege('anon', f, 'execute') as anon, has_schema_privilege('anon', 'private', 'usage') as anon_schema,
+        (select prosecdef and proconfig = array['search_path=""'] from pg_proc where oid = f) as safe
+      from (select 'private.my_balances_with(bigint, bigint)'::regprocedure as f) x`,
+    );
+    assert.deepEqual(grants, { anon: false, anon_schema: false, safe: true });
+  });
+  await check("a payment reads the balances once, and once more for each settlement it writes", async () => {
+    const [a, b] = await newPeople("Gia", "Hank");
+    for (let i = 0; i < 12; i++) await addDebt(await groupWith(`Many ${i}`, a, b), b, a, 5 + i);
+    await db.query("begin");
+    try {
+      await db.query("set local track_functions = 'all'");
+      await db.query("set local role authenticated");
+      await db.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(a.n), role: "authenticated" })]);
+      assert.equal((await q(`select * from record_settlement($1, 1000)`, [b.id])).length, 12);
+      await db.query("reset role");
+      const calls = await q(
+        `select proname, pg_stat_get_xact_function_calls(oid)::int as n from pg_proc
+        where proname in ('my_balances_with', 'get_friend_balances') and pg_stat_get_xact_function_calls(oid) > 0`,
+      );
+      assert.deepEqual(calls, [{ proname: "my_balances_with", n: 13 }]);
+    } finally {
+      await db.query("rollback");
+    }
+  });
+  await check("20 payments at the same moment: together no more than what's owed", async () => {
+    const [a, b] = await newPeople("Ike", "Jan");
+    const groups = [await groupWith("T1", a, b), await groupWith("T2", a, b)];
+    await addDebt(groups[0], b, a, 25);
+    await addDebt(groups[1], b, a, 10);
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? pay(a, b, 3) : pay(b, a, 3))));
+    for (const r of answers) assert.ok(r.status === 200 || r.json.code === "already_settled", JSON.stringify(r.json));
+    assert.equal(answers.filter((r) => r.status === 200).length, 12); // 11 x 3 and the last 2
+    const [{ paid: sum }] = await q(`select sum(amount) as paid from settlements where payer_id = $1 and payee_id = $2`, [b.id, a.id]);
+    assert.equal(cents(sum), 3500);
+    assert.deepEqual((await look(a, b, groups)).inGroups, [0, 0]);
+  });
+  await check("a connection lost during a payment leaves nothing; the retry records it once", async () => {
+    const [a, b] = await newPeople("Kay", "Leo");
+    for (let i = 0; i < 3; i++) await addDebt(await groupWith(`Lost ${i}`, a, b), b, a, 10);
+    const clientId = crypto.randomUUID();
+    const lost = await connect();
+    lost.on("error", () => {});
+    await lost.query("begin");
+    await lost.query("set local role authenticated");
+    await lost.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: uid(a.n), role: "authenticated" })]);
+    assert.equal((await lost.query(`select * from record_settlement($1, 30, null, null, $2, 'x')`, [b.id, clientId])).rows.length, 3);
+    const retry = pay(a, b, 30, { clientId }); // waits for the first one
+    await sleep(100);
+    lost.connection.stream.destroy();
+    const first = await retry;
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    assert.equal(first.json.settlements.length, 3);
+    assert.deepEqual((await pay(a, b, 30, { clientId })).json, first.json);
+    assert.equal(await settlementCount(a, b), 3);
+  });
+
   // ---------- settling up: random histories ----------
   // Straight in SQL, each history in a transaction that is rolled back, against a second implementation
   // of the rules in JavaScript, in cents.
