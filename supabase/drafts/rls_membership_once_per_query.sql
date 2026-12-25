@@ -12,8 +12,13 @@
 -- The (select ...) makes Postgres run it once per query, and "= any (array)" can use the index on
 -- group_id. ("group_id in (select ...)" also runs once, but can't use the index.)
 --
--- Who can see and change what stays exactly the same. The checks on new rows (WITH CHECK) keep calling
+-- Who can see and change what stays the same. The checks on new rows (WITH CHECK) keep calling
 -- is_group_member(): that is one call per row written, and it sees the memberships of that very moment.
+-- Only someone leaving a group can notice a difference, in timing: the groups are looked up once, so a
+-- request already running when they leave, or the one they leave with, still treats them as a member.
+--
+-- Before applying: is_group_member() on the hosted project must have the same body as in
+-- tools/local-backend/sql/schema.sql. This file compares the policies, not that function.
 
 -- 1. The caller's groups, empty for someone without a profile. Runs with the owner's rights, like
 --    is_group_member(): the policy on group_members uses it, and would otherwise call itself forever.
