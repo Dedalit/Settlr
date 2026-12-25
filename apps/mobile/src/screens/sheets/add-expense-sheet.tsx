@@ -17,6 +17,7 @@ import { EmptyState, QueryFallback } from '@/components/states';
 import { Text } from '@/components/text';
 import { TextField } from '@/components/text-field';
 import { useMe } from '@/features/account/use-me';
+import { queryKeys } from '@/features/api/endpoints';
 import { errorMessage } from '@/features/api/errors';
 import { CATEGORIES } from '@/features/expenses/categories';
 import { useCreateExpense } from '@/features/expenses/hooks';
@@ -40,6 +41,7 @@ import { useGroup, useGroups } from '@/features/groups/hooks';
 import { type Cents, formatAmountForInput, parseAmount, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
 import { type SaveAttempt, createSaveAttempt, isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
+import { withoutRestored } from '@/features/query/saved-data';
 import {
   EMPTY_DRAFT,
   type ExpenseDraft,
@@ -274,7 +276,7 @@ interface ExpenseFormProps {
 }
 
 function GroupExpenseForm({ groupId, ...form }: ExpenseFormProps & { groupId: number }) {
-  const group = useGroup(groupId);
+  const group = withoutRestored(queryKeys.group(groupId), useGroup(groupId));
   // Your account tells which member is you: "Paid by" defaults to you, never to someone else.
   const me = useMe();
   if (!me.data) return <QueryFallback query={me} subject="your account" loadingLabel="Loading" />;
@@ -284,7 +286,7 @@ function GroupExpenseForm({ groupId, ...form }: ExpenseFormProps & { groupId: nu
 
 /** You and the friend; the friend's page says who you are. */
 function FriendExpenseForm({ friendId, ...form }: ExpenseFormProps & { friendId: number }) {
-  const friend = useFriend(friendId);
+  const friend = withoutRestored(queryKeys.friend(friendId), useFriend(friendId));
   if (!friend.data) return <QueryFallback query={friend} subject="this friend" loadingLabel="Loading" />;
   return <ExpenseForm target={friendExpenseTarget(friend.data)} {...form} />;
 }

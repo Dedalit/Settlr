@@ -16,6 +16,7 @@ import { EmptyState, QueryFallback } from '@/components/states';
 import { Text } from '@/components/text';
 import { TextField } from '@/components/text-field';
 import { useMe } from '@/features/account/use-me';
+import { queryKeys } from '@/features/api/endpoints';
 import { errorMessage, isApiError } from '@/features/api/errors';
 import { useGroup } from '@/features/groups/hooks';
 import { balanceWithYou } from '@/features/groups/model';
@@ -23,6 +24,7 @@ import { type Cents, useMoney } from '@/features/money';
 import { useIsOnline } from '@/features/query/query-client';
 import { invalidateBalances } from '@/features/query/invalidate';
 import { type SaveAttempt, createSaveAttempt, isSavedDifferently, mayBeSaved } from '@/features/query/save-attempt';
+import { withoutRestored } from '@/features/query/saved-data';
 import { useCreateSettlement, useSettleFriend, useSettleFriends } from '@/features/settlements/hooks';
 import {
   SETTLEMENT_NOTE_MAX_LENGTH,
@@ -66,7 +68,7 @@ export function SettleUpSheet({ friendId = null, groupId = null }: SettleUpSheet
 }
 
 function GroupSettleUp({ groupId }: { groupId: number }) {
-  const group = useGroup(groupId);
+  const group = withoutRestored(queryKeys.group(groupId), useGroup(groupId));
   if (!group.data) {
     if (isApiError(group.error) && (group.error.code === 'not_found' || group.error.code === 'not_a_member')) {
       return (
@@ -94,7 +96,7 @@ function GroupSettleUp({ groupId }: { groupId: number }) {
 }
 
 function FriendSettleUp({ friendId }: { friendId: number }) {
-  const friend = useSettleFriend(friendId);
+  const friend = withoutRestored(queryKeys.friend(friendId), useSettleFriend(friendId));
   if (!friend.data) {
     if (isApiError(friend.error) && friend.error.code === 'not_found') {
       return (
@@ -121,7 +123,7 @@ function FriendSettleUp({ friendId }: { friendId: number }) {
 }
 
 function OverallSettleUp() {
-  const friends = useSettleFriends();
+  const friends = withoutRestored(queryKeys.friends, useSettleFriends());
   if (!friends.data) {
     return <QueryFallback query={friends} subject="your friends" loadingLabel="Loading your balances" />;
   }
