@@ -279,6 +279,105 @@ try {
       400,
     ));
 
+  // ---------- expenses with a friend: the direct group ----------
+  // Three new people: `anna` is friends with `ben` (who only has a username), not with `carl`.
+  const [anna, benno, carl] = await (async () => {
+    const ids = [];
+    for (const [i, name, username] of [[901, "Ann", "anna"], [902, "", "ben"], [903, "Carl", "carl"]]) {
+      await q(`insert into auth.users(id, email, email_confirmed_at, raw_user_meta_data) values ($1, $2, now(), '{"full_name": "New"}')`, [uid(i), email(i)]);
+      const [row] = await q(`update users set full_name = $2, username = $3 where auth_id = $1 returning id`, [uid(i), name, username]);
+      ids.push(Number(row.id));
+    }
+    await q(`insert into friendships(user_id_1, user_id_2, status) values ($1, $2, 'accepted')`, ids.slice(0, 2));
+    return ids;
+  })();
+  const withFriend = (me, friendId, extra = {}) => ({
+    description: "Lunch",
+    amount: 10,
+    paidByUserId: me,
+    splits: [{ userId: me, amount: 5 }, { userId: friendId, amount: 5 }],
+    friendId,
+    clientId: crypto.randomUUID(),
+    ...extra,
+  });
+  const groupsOf = (user) =>
+    q(
+      `select g.id::int, g.group_name name, g.type, array_agg(m.user_id::int order by m.id) members
+       from groups g left join group_members m on m.group_id = g.id where g.created_by = $1 group by g.id order by g.id`,
+      [user],
+    );
+  const expensesBy = async (user) => (await q(`select count(*)::int n from expenses where created_by = $1`, [user]))[0].n;
+
+  await check("refused first expense with a friend: right answer, no group or activity left behind", async () => {
+    for (const [body, status, code] of [
+      [withFriend(anna, carl), 403, "not_a_member"],
+      [withFriend(anna, 999999), 403, "not_a_member"],
+      [withFriend(anna, 1.5), 403, "not_a_member"],
+      [withFriend(anna, anna), 403, "not_a_member"],
+      [withFriend(anna, carl, { paidByUserId: 1 }), 403, "not_a_member"],
+      [withFriend(anna, benno, { paidByUserId: carl }), 400, "validation_failed"],
+      [withFriend(anna, benno, { splits: [{ userId: carl, amount: 10 }] }), 400, "validation_failed"],
+      [withFriend(anna, "x"), 400, "validation_failed"],
+    ]) {
+      const r = await api("POST", "/api/expenses", { user: 901, body });
+      assert.deepEqual([r.status, r.json.code], [status, code], JSON.stringify([body, r.json]));
+    }
+    assert.deepEqual(await groupsOf(anna), []);
+    assert.equal(await expensesBy(anna), 0);
+    assert.equal((await q(`select count(*)::int n from activity_log where actor_id = $1`, [anna]))[0].n, 0);
+  });
+  await check("simultaneous first expenses from both friends, with retries: one direct group, one expense each", async () => {
+    const [a, b] = [withFriend(anna, benno), withFriend(benno, anna)];
+    const answers = await Promise.all([a, b, a, b, a, b].map((body) => api("POST", "/api/expenses", { user: body === a ? 901 : 902, body })));
+    for (const r of answers) assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(new Set(answers.map((r) => r.json.expenseId)).size, 2);
+    const groups = [...(await groupsOf(anna)), ...(await groupsOf(benno))];
+    assert.equal(groups.length, 1);
+    const byAnn = groups[0].members[0] === anna;
+    assert.deepEqual(groups[0], { ...groups[0], name: byAnn ? "ben & Ann" : "Ann & ben", type: "other", members: byAnn ? [anna, benno] : [benno, anna] });
+  });
+  await check("activity of a first expense: the expense above the new group, once each", async () => {
+    await q(`insert into friendships(user_id_1, user_id_2, status) values ($1, $2, 'accepted')`, [carl, anna]);
+    assert.equal((await api("POST", "/api/expenses", { user: 903, body: withFriend(carl, anna) })).status, 200);
+    const r = await api("GET", "/api/activity", { user: 903 });
+    assert.deepEqual(r.json.activities.map((x) => [x.type, x.group, x.amount]), [["expense_added", "Ann & Carl", 10], ["group_created", "Ann & Carl", null]]);
+  });
+  await check("with several direct groups the oldest is used; larger shared groups never are", async () => {
+    const [{ id: first }] = await groupsOf(carl);
+    const [{ id: second }] = await q(`insert into groups(group_name, created_by) values ('Second', $1) returning id`, [carl]);
+    const [{ id: trio }] = await q(`insert into groups(group_name, created_by) values ('Trio', $1) returning id`, [carl]);
+    await q(`insert into group_members(user_id, group_id) values ($1, $3), ($2, $3), ($1, $4), ($2, $4), ($5, $4)`, [carl, anna, second, trio, benno]);
+    const use = async () => {
+      const r = await api("POST", "/api/expenses", { user: 903, body: withFriend(carl, anna) });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      return Number((await q(`select group_id from expenses where id = $1`, [r.json.expenseId]))[0].group_id);
+    };
+    assert.equal(await use(), first);
+    await q(`delete from group_members where group_id = $1 and user_id = $2`, [first, anna]);
+    assert.equal(await use(), Number(second));
+  });
+  await check("a retry after leaving the direct group → 409, no new group", async () => {
+    const body = withFriend(carl, anna);
+    assert.equal((await api("POST", "/api/expenses", { user: 903, body })).status, 200);
+    await q(`delete from group_members where user_id = $1`, [carl]);
+    const [groups0, n0] = [await groupsOf(carl), await expensesBy(carl)];
+    conflicts(await api("POST", "/api/expenses", { user: 903, body }));
+    // The database refuses this one with an error, on purpose.
+    assert.match(errors.pop(), /add_expense .*"23505"/);
+    assert.deepEqual([await groupsOf(carl), await expensesBy(carl)], [groups0, n0]);
+  });
+  await check("add_expense() is one request, and closed to anonymous callers", async () => {
+    state.calls.length = 0;
+    assert.equal((await api("POST", "/api/expenses", { user: 901, body: withFriend(anna, benno) })).status, 200);
+    const calls = state.calls.filter((c) => c.includes("/rest/v1") && !c.includes("push_notifications"));
+    assert.equal(calls.length, 1, calls.join());
+    assert.match(calls[0], /^POST .*\/rpc\/add_expense$/);
+    const [{ anon, signed_in }] = await q(
+      `select has_function_privilege('anon', p.oid, 'execute') anon, has_function_privilege('authenticated', p.oid, 'execute') signed_in from pg_proc p where proname = 'add_expense'`,
+    );
+    assert.deepEqual([anon, signed_in], [false, true]);
+  });
+
   // ---------- settlements ----------
   const [{ f: friendOf1 }] = await q(
     `select case when user_id_1=1 then user_id_2 else user_id_1 end f from friendships where status='accepted' and 1 in (user_id_1,user_id_2) limit 1`,
