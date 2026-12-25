@@ -1,9 +1,8 @@
 -- Adding an expense with one call to the database.
 --
--- DRAFT. Not applied anywhere. APPLY IT BEFORE DEPLOYING the code that calls add_expense()
--- (POST /api/expenses): until this is applied, adding an expense fails with a 500. Apply it after
--- push.sql and expenses_atomic.sql. The code deployed before it keeps working after it's applied: this
--- only adds a function, and create_expense() doesn't change.
+-- Apply it before deploying the code that calls add_expense() (POST /api/expenses). The code deployed
+-- before it keeps working after it's applied: this only adds a function, and create_expense() doesn't
+-- change.
 --
 -- What it does:
 --   * POST /api/expenses asked the database one question at a time: 6 requests for an expense in a group,

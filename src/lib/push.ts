@@ -5,7 +5,7 @@
 // It runs right after an API request that created notifications (sendPushesInBackground) and every
 // 5 minutes from the cron trigger in src/worker.ts, which also picks up retries and interrupted runs.
 // The rules (attempts, delays, what gets skipped) live in claim_push_notifications() and
-// finish_push_notifications(), see supabase/drafts/push.sql.
+// finish_push_notifications(), see supabase/migrations/20261214133348_push.sql.
 //
 // Push receipts aren't checked in v1. A ticket already tells us when Expo knows a device is gone
 // (DeviceNotRegistered); receipts would add the cases that APNs/FCM report later. Tokens that stop

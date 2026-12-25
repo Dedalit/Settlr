@@ -101,7 +101,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const hash = clientId ? await expenseHash(body) : null;
   const parsed = parseExpense(body);
 
-  // One call for everything, in one transaction (supabase/drafts/add_expense.sql): finding or making the
+  // One call for everything, in one transaction (supabase/migrations/20261225174954_add_expense.sql): finding or making the
   // direct group, the membership checks, the expense and its activity entry.
   // A retry of a request that already created its expense gets the same answer, checked before
   // anything else: the group or its members may have changed since. That's why a request with a problem

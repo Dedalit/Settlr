@@ -14,6 +14,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
+import { sharedGet } from "@/lib/shared-get"
 import { LayoutDashboardIcon, ActivityIcon, ReceiptIcon, UsersIcon, FolderOpenIcon, Pin } from "lucide-react"
 
 type FriendsPayload = {
@@ -69,17 +70,15 @@ export function AppSidebar({ pathname, user, ...props }: React.ComponentProps<ty
   const [notifCount, setNotifCount] = React.useState(0)
 
   React.useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
+    let unmounted = false
 
     async function load<T>(url: string, onLoad: (data: T) => void) {
       try {
-        const response = await fetch(url, { signal })
-        if (!response.ok) return
-        const data = await response.json()
-        if (!signal.aborted) onLoad(data)
+        // Not aborted on unmount: the page may be waiting for the same request.
+        const data = await sharedGet<T>(url)
+        if (!unmounted) onLoad(data)
       } catch {
-        // Keep this section's defaults if its request fails or is aborted.
+        // Keep this section's defaults if its request fails.
       }
     }
 
@@ -101,7 +100,9 @@ export function AppSidebar({ pathname, user, ...props }: React.ComponentProps<ty
     void load<{ invites: unknown[] }>("/api/groups/invites", ({ invites }) => setGroupInviteCount(invites?.length ?? 0))
     void load<{ unread: number }>("/api/notifications", ({ unread }) => setNotifCount(unread ?? 0))
 
-    return () => controller.abort()
+    return () => {
+      unmounted = true
+    }
   }, [])
 
   const friendSubItems: NavSubItem[] = [

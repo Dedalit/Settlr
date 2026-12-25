@@ -7,11 +7,7 @@ import { Button } from "@/components/ui/button"
 import { ArrowUpRight, ArrowDownRight, Receipt as ReceiptIcon, CheckCircle2, Clock, LoaderCircle, AlertCircle, RefreshCw } from "lucide-react"
 import type { DashboardChartProps, DashboardSeries } from "./dashboard-chart"
 
-const DashboardChart = React.lazy(() =>
-  import("./dashboard-chart").catch(() => ({
-    default: () => <ChartMessage>Chart unavailable.</ChartMessage>,
-  })),
-)
+type ChartState = React.ComponentType<DashboardChartProps> | "loading" | "failed"
 
 const PIE_COLORS = ["#6366F1", "#0EA5E9", "#F59E0B", "#10B981"]
 
@@ -60,12 +56,25 @@ export function Dashboard() {
   const [data, setData] = React.useState<DashboardData | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+  const [chart, setChart] = React.useState<ChartState>("loading")
+
+  const loadChart = React.useCallback(async () => {
+    try {
+      const { default: DashboardChart } = await import("./dashboard-chart")
+      setChart(() => DashboardChart)
+    } catch {
+      setChart("failed")
+    }
+  }, [])
 
   const load = React.useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("/api/dashboard")
+      const request = fetch("/api/dashboard")
+      // Only now, so the large chart file doesn't get ahead of the data.
+      loadChart()
+      const res = await request
       if (!res.ok) throw new Error("Failed to load dashboard data")
       const json = (await res.json()) as DashboardData
       setData(json)
@@ -74,7 +83,7 @@ export function Dashboard() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [loadChart])
 
   React.useEffect(() => {
     load()
@@ -118,7 +127,7 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">Your share this week</CardDescription>
               </CardHeader>
               <CardContent>
-                <ChartSlot kind="weekly" data={data.weeklySpending} />
+                <ChartSlot chart={chart} kind="weekly" data={data.weeklySpending} />
               </CardContent>
             </Card>
 
@@ -128,7 +137,7 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">This month breakdown</CardDescription>
               </CardHeader>
               <CardContent>
-                <ChartSlot kind="category" data={data.categorySpending} color={categoryColor} formatAmount={fmt} />
+                <ChartSlot chart={chart} kind="category" data={data.categorySpending} color={categoryColor} formatAmount={fmt} />
                 <div className="flex flex-wrap gap-3 justify-center mt-2">
                   {data.categorySpending.map((item, i) => (
                     <div key={item.name} className="flex items-center gap-1.5">
@@ -148,7 +157,7 @@ export function Dashboard() {
                 <CardDescription className="text-muted-foreground text-xs">Total vs settled expenses</CardDescription>
               </CardHeader>
               <CardContent>
-                <ChartSlot kind="monthly" data={data.monthlyOverview} />
+                <ChartSlot chart={chart} kind="monthly" data={data.monthlyOverview} />
               </CardContent>
             </Card>
 
@@ -170,14 +179,21 @@ export function Dashboard() {
   )
 }
 
-function ChartSlot(props: DashboardChartProps) {
+// The chart component is kept in state instead of React.lazy + Suspense: once a Suspense fallback is on
+// screen, React waits 300 ms before it replaces it.
+function ChartSlot({ chart, ...props }: DashboardChartProps & { chart: ChartState }) {
+  // Drawing the charts is slow: show the numbers first, also when the chart component is already there.
+  const Chart = React.useDeferredValue(chart, "loading")
   return (
     <div style={{ height: props.kind === "monthly" ? 240 : 220 }}>
-      {props.data.length > 0 && (
-        <React.Suspense fallback={<ChartMessage>Loading chart…</ChartMessage>}>
-          <DashboardChart {...props} />
-        </React.Suspense>
-      )}
+      {props.data.length > 0 &&
+        (Chart === "loading" ? (
+          <ChartMessage>Loading chart…</ChartMessage>
+        ) : Chart === "failed" ? (
+          <ChartMessage>Chart unavailable.</ChartMessage>
+        ) : (
+          <Chart {...props} />
+        ))}
     </div>
   )
 }

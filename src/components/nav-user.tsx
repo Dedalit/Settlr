@@ -37,7 +37,7 @@ function signOut() {
 
 export function NavUser({ user: initialUser }: { user?: { name: string; email: string; avatar: string } } = {}) {
   const { isMobile } = useSidebar()
-  const [user, setUser] = useState(initialUser ?? { name: 'User', email: '', avatar: '/avatars/shadcn.jpg' })
+  const [user, setUser] = useState(initialUser ?? { name: 'User', email: '', avatar: '' })
   const [accountOpen, setAccountOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 

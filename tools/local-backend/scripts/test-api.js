@@ -887,6 +887,158 @@ try {
     assert.equal(await total(), n0);
   });
 
+  // Settlements written straight through the database API, without record_settlement().
+  const insertRows = async (who, rows) => {
+    const r = await fetch(`${urls.rest}/settlements`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(who.n))}` },
+      body: JSON.stringify(rows),
+    });
+    return r.status === 201 ? "ok" : (await r.json()).code;
+  };
+  const settlement = (groupId, payer, payee, amount) => ({
+    ...(groupId === undefined ? {} : { group_id: groupId }),
+    payer_id: payer.id,
+    payee_id: payee.id,
+    amount,
+  });
+  const paidTo = async (payee, payer) =>
+    cents(
+      (
+        await q(
+          `select coalesce(sum(case when payer_id = $1 then amount else -amount end), 0) n
+          from settlements where payer_id in ($1, $2) and payee_id in ($1, $2)`,
+          [payer.id, payee.id],
+        )
+      )[0].n,
+    );
+  await check("settlements written together count each other", async () => {
+    const [a, b] = await newPeople("Abe", "Bea");
+    const g = await groupWith("Together", a, b);
+    await addDebt(g, b, a, 50);
+    for (const who of [a, b]) {
+      for (const [what, rows] of [
+        ["in a group", [settlement(g, b, a, 50), settlement(g, b, a, 50)]],
+        ["without a group", [settlement(null, b, a, 50), settlement(null, b, a, 50)]],
+        ["group left out", [settlement(undefined, b, a, 50), settlement(undefined, b, a, 50)]],
+        ["both", [settlement(g, b, a, 50), settlement(null, b, a, 50)]],
+        ["small amounts", Array(101).fill(settlement(g, b, a, 0.5))],
+        ["fractions of a cent", Array(2).fill(settlement(g, b, a, 0.004))],
+      ]) assert.equal(await insertRows(who, rows), "42501", what);
+    }
+    assert.equal(await settlementCount(a, b), 0);
+    assert.equal(await insertRows(b, [settlement(g, b, a, 20), settlement(g, b, a, 30)]), "ok");
+    assert.equal(await insertRows(b, settlement(g, b, a, 0.01)), "42501");
+    assert.equal(await paidTo(a, b), 5000);
+  });
+  await check("a settlement without a group only covers what is owed outside groups", async () => {
+    const [a, b] = await newPeople("Cal", "Dot");
+    const g = await groupWith("Outside", a, b);
+    await addDebt(g, b, a, 50);
+    assert.equal(await insertRows(b, settlement(null, b, a, 50)), "42501");
+    await oldPayment(a, b, 10); // now 10 is owed outside the group, 60 in total
+    assert.equal(await insertRows(b, settlement(null, b, a, 10.01)), "42501");
+    assert.equal(await insertRows(b, settlement(null, b, a, 10)), "ok");
+    assert.equal(await insertRows(b, settlement(null, b, a, 0.01)), "42501");
+    assert.equal(await insertRows(b, settlement(g, b, a, 50)), "ok");
+    assert.deepEqual((await look(a, b, [g])).inGroups, [0]);
+    assert.equal((await look(a, b, [g])).overall, 0);
+  });
+  await check("settlements at the same moment: together no more than what's owed", async () => {
+    for (const direct of [1, 2]) {
+      const [a, b] = await newPeople("Eli", "Flo");
+      const g = await groupWith("Moment", a, b);
+      await addDebt(g, b, a, 25);
+      // All direct, then every other one through the API.
+      const answers = await Promise.all(
+        Array.from({ length: 20 }, async (_, i) => {
+          if (i % direct === 0) return insertRows(i % 4 ? a : b, settlement(g, b, a, 10));
+          const r = await pay(a, b, 10);
+          return r.status === 200 ? "ok" : r.json.code;
+        }),
+      );
+      assert.ok(answers.every((x) => ["ok", "42501", "already_settled"].includes(x)), answers.join());
+      const total = await paidTo(a, b);
+      assert.ok(total <= 2500 && total >= 2000, String(total));
+    }
+  });
+  await check("paying everything works with shares of half a cent", async () => {
+    const [a, b] = await newPeople("Gia", "Hal");
+    const groups = [await groupWith("Half 1", a, b), await groupWith("Half 2", a, b)];
+    for (const g of groups) await addDebt(g, b, a, 5.005);
+    // 10.01 is owed and 5.01 in each group, so a cent goes back without a group.
+    const json = await paid(b, a, 100);
+    assert.deepEqual(recorded(json), [[groups[0], 5.01, b.id], [groups[1], 5.01, b.id], [null, 0.01, a.id]]);
+    assert.equal((await pay(b, a, 1)).json.code, "already_settled");
+  });
+  await check("the function behind the settlement check can't be called through the database API", async () => {
+    const [a] = await newPeople("Ida");
+    const call = (headers) =>
+      fetch(`${urls.rest}/rpc/check_new_settlement`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}`, ...headers },
+        body: JSON.stringify({ p_group_id: null, p_payer_id: 1, p_payee_id: 2, p_amount: 1 }),
+      });
+    assert.equal((await call({})).status, 404);
+    assert.equal((await call({ "content-profile": "private" })).status, 406);
+    const [{ anon }] = await q(`select has_function_privilege('anon', 'private.check_new_settlement(bigint, bigint, bigint, numeric)', 'execute') as anon`);
+    assert.equal(anon, false);
+  });
+
+  // ---------- amounts of an expense ----------
+  await check("an expense's shares and payer are real amounts that add up to the total", async () => {
+    const [a, b] = await newPeople("Jan", "Kim");
+    const g = await groupWith("Shares", a, b);
+    const call = async (method, path, body) => {
+      const r = await fetch(`${urls.rest}/${path}`, {
+        method,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}` },
+        body: JSON.stringify(body),
+      });
+      return r.ok ? "ok" : (await r.json()).code;
+    };
+    const create = (total, first, second) =>
+      call("POST", "rpc/create_expense", {
+        p_group_id: g,
+        p_description: "Shares",
+        p_amount: total,
+        p_paid_by: a.id,
+        p_splits: [{ user_id: a.id, amount: first }, { user_id: b.id, amount: second }],
+      });
+    const count = async () => (await q(`select count(*)::int n from expenses where group_id = $1`, [g]))[0].n;
+    for (const args of [[10, 20, -10], [10, 10, "NaN"], [10, "Infinity", 0], [10, 50, 50], [10, 5, 4.98], ["NaN", 5, 5], [-10, -5, -5], [0, 0, 0]]) {
+      assert.equal(await create(...args), "23514", args.join());
+    }
+    assert.equal(await count(), 0);
+    for (const args of [[10, 10, 0], [10, 3.33, 6.66], [10.01, 5.005, 5.005], [10, 5, 5]]) {
+      assert.equal(await create(...args), "ok", args.join());
+    }
+    assert.equal(await count(), 4);
+
+    const [{ id }] = await q(`select max(id) id from expenses where group_id = $1`, [g]);
+    for (const amount of ["NaN", -5, 99]) {
+      assert.equal(await call("PATCH", `expenses?id=eq.${id}`, { value_amout: amount }), "23514");
+      assert.equal(await call("PATCH", `paid_by?expense_id=eq.${id}`, { tot_paid: amount }), "23514");
+      assert.equal(await call("PATCH", `expense_split?expense_id=eq.${id}`, { amount_owed: amount }), "23514");
+      assert.equal(await call("POST", "expense_split", { expense_id: id, user_id: b.id, amount_owed: amount }), "23514");
+    }
+    assert.equal(await call("PATCH", `expenses?id=eq.${id}`, { description: "Renamed" }), "ok");
+    assert.equal((await look(a, b, [g])).overall, 0 + 6.66 + 5.01 + 5);
+  });
+  await check("shares added to one expense at the same moment still add up", async () => {
+    const [a, b] = await newPeople("Lou", "Mia");
+    const g = await groupWith("Same moment", a, b);
+    const [{ id }] = await q(`insert into expenses(group_id, description, value_amout, created_by) values ($1, 'x', 10, $2) returning id`, [g, a.id]);
+    const add = () =>
+      fetch(`${urls.rest}/expense_split`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token(uid(a.n))}` },
+        body: JSON.stringify({ expense_id: id, user_id: b.id, amount_owed: 10 }),
+      });
+    const answers = await Promise.all(Array.from({ length: 10 }, add));
+    assert.equal(answers.filter((r) => r.ok).length, 1);
+  });
+
   // ---------- settling up: random histories ----------
   // Straight in SQL, each history in a transaction that is rolled back, against a second implementation
   // of the rules in JavaScript, in cents.
