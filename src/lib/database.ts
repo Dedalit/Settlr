@@ -226,23 +226,6 @@ export async function getFriendIds(supabase: SupabaseClient, userId: number): Pr
     .filter((id): id is number => id != null);
 }
 
-// find a private 2-person group shared by the two users, if one exists
-export async function findDirectGroup(supabase: SupabaseClient, me: number, friendId: number): Promise<number | null> {
-  const myGroupIds = await getUserGroupIds(supabase, me);
-  if (myGroupIds.length === 0) return null;
-  const { data } = await supabase
-    .from("group_members")
-    .select("group_id")
-    .eq("user_id", friendId)
-    .in("group_id", myGroupIds);
-  const sharedIds = new Set((data ?? []).map((r) => r.group_id));
-  for (const gid of myGroupIds.filter((id) => sharedIds.has(id))) {
-    const ids = await getGroupMemberIds(supabase, gid);
-    if (ids.length === 2 && ids.includes(friendId) && ids.includes(me)) return gid;
-  }
-  return null;
-}
-
 export async function getUserName(supabase: SupabaseClient, userId: number): Promise<string> {
   const result = await supabase
     .from("users")

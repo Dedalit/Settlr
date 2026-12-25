@@ -7,6 +7,7 @@ import { CardActionsMenu } from "@/components/card-actions-menu"
 import { CreateGroupModal } from "@/components/modals/create-group-modal"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { getJson, sharedGet } from "@/lib/shared-get"
 import { Users, ArrowUpRight, ArrowDownRight, Receipt, Plus, LogOut, Check, FolderOpen, Loader2 } from "lucide-react"
 
 interface GroupSummary {
@@ -28,6 +29,10 @@ interface GroupInvite {
   inviter_id: number
   inviter_name: string
   created_at: string
+}
+
+interface GroupsResponse {
+  groups?: GroupSummary[]
 }
 
 function timeAgo(iso: string | null): string {
@@ -56,13 +61,11 @@ export function Groups() {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
 
-  const loadGroups = React.useCallback(async () => {
+  const showGroups = React.useCallback(async (request: Promise<GroupsResponse>) => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("/api/groups")
-      if (!res.ok) throw new Error("Failed to load groups")
-      const data = await res.json()
+      const data = await request
       setGroupsList(data.groups ?? [])
     } catch {
       setError("Could not load your groups.")
@@ -71,21 +74,16 @@ export function Groups() {
     }
   }, [])
 
-  const loadInvites = React.useCallback(async () => {
-    try {
-      const res = await fetch("/api/groups/invites")
-      if (!res.ok) return
-      const data = await res.json()
-      setInvites(data.invites ?? [])
-    } catch {
-      setInvites([])
-    }
-  }, [])
-
   React.useEffect(() => {
-    loadGroups()
-    loadInvites()
-  }, [loadGroups, loadInvites])
+    showGroups(sharedGet("/api/groups"))
+    sharedGet<{ invites?: GroupInvite[] }>("/api/groups/invites")
+      .then((data) => setInvites(data.invites ?? []))
+      .catch(() => {
+        // The page works without the invites.
+      })
+  }, [showGroups])
+
+  const loadGroups = () => showGroups(getJson("/api/groups"))
 
   const handleInviteResponse = async (invite: GroupInvite, action: "accept" | "decline") => {
     setBusyInviteId(invite.id)

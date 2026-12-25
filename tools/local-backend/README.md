@@ -27,18 +27,19 @@ cd tools/local-backend
 pnpm bootstrap   # installs dependencies, downloads PostgREST, creates signing keys
 pnpm db:reset    # new database: schema, migrations, drafts, demo data
 pnpm start       # starts everything in the background
-pnpm test:api    # 64 end-to-end API checks
+pnpm test:api    # 86 end-to-end API checks
 pnpm stop
 ```
 
 | Command | What it does |
 |---|---|
 | `pnpm bootstrap` | `pnpm install` here; PostgREST for this machine from its GitHub release (checked against a pinned SHA-256; on macOS re-linked to the bundled libpq and signed ad hoc) into `bin/`; an ES256 key pair into `keys/`. Safe to run again. (Not `setup`: `pnpm setup` is a pnpm command.) |
-| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then the drafts (`push`, `expenses_atomic`, `account_deletion`, `settle_friend`, then any others by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
+| `pnpm db:reset` | Creates a new database and loads the demo data. Applies `sql/schema.sql`, then `supabase/migrations/*.sql` by name, then any drafts (`DRAFT_ORDER` first, then by name), then `sql/local.sql`. `--no-drafts` skips the drafts (production as it is today); `--with-pending` also applies `supabase/pending/`. If the backend is running, it's stopped and started again. |
 | `pnpm db:seed` | Loads the demo data again (keeps the schema). Needs Postgres running. |
 | `pnpm start` / `pnpm stop` | Start or stop all four processes. `start` checks the ports first. |
 | `pnpm status` | What's running, and where the data and logs are. |
 | `pnpm test:api` | Replaces the data with a fresh random seed, runs the checks against the built Worker (in its own Miniflare on a free port) and the running Postgres + PostgREST, then loads the demo data again. Exits non-zero on a failure. `SETTLR_TEST_SEED=<n>` picks another seed (default 7); `SETTLR_KEEP_TEST_DATA=1` keeps what the tests left. |
+| `node scripts/compare-access.js <change.sql>` | Shows whether a change to policies, grants or access functions alters who can read or write what: about 20 people and 14,000 attempts, before and after the file. `db:reset` already applies drafts, so for a draft add `--before <its rollback.sql>`. `--mutations` also checks that it notices rules broken on purpose. Runs in a transaction that is rolled back. |
 
 Rebuild the website (`pnpm build` in the root) and `pnpm stop && pnpm start` after changing `src/`:
 the Worker runs `dist/`, not the source.
@@ -147,6 +148,7 @@ scripts/
   bootstrap.js  db-reset.js  db-seed.js  start.js  stop.js  status.js   the commands
   serve.js        the background process: fake Supabase (HTTP) + the Worker
   test-api.js     the API checks
+  compare-access.js  who can read and write what, before and after an SQL file
   lib/config.js   ports, paths, fixed local values
   lib/processes.js  starting/stopping Postgres, PostgREST and serve.js
   lib/supabase.js   fake Auth + REST forwarding
