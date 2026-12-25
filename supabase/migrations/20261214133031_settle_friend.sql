@@ -1,9 +1,7 @@
 -- Settling up with someone without choosing a group, and balances after leaving a group.
 --
--- DRAFT. Not applied anywhere. Apply after expenses_atomic.sql (it uses settlements.client_id,
--- request_hash and created_by) and before deploying the code that calls record_settlement() (POST /api/settlements):
--- until this is applied, recording a payment fails with a 500. The code deployed before it keeps
--- working after it's applied.
+-- Applied on 2026-12-14 after expenses_atomic (it uses settlements.client_id, request_hash and
+-- created_by), before deploying the code that calls record_settlement() (PR #21).
 --
 -- Two problems it fixes:
 --   * A payment without a group was stored as one settlement without a group. The overall balance

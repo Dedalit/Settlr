@@ -1,6 +1,6 @@
 // Tells a retry from a changed request when a create request comes back with a clientId that was
 // already used. The hash of the original request is stored next to its client_id (request_hash, see
-// supabase/drafts/expenses_atomic.sql):
+// supabase/migrations/20261214133019_expenses_atomic.sql):
 //   same request    -> the first result again, nothing is written
 //   another request -> 409 client_id_conflict: the first version was saved, this one wasn't
 //

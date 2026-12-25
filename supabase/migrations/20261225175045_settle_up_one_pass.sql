@@ -1,7 +1,7 @@
 -- Settling up without calculating every balance again for every group.
 --
--- DRAFT. Not applied anywhere. Apply after settle_friend.sql. No code has to be deployed with it: the
--- functions keep their signatures, results and errors, so it can be applied (or undone) on its own.
+-- Apply after settle_friend.sql. No code has to be deployed with it: the functions keep their signatures,
+-- results and errors, so it can be applied (or undone) on its own.
 --
 -- record_settlement() called get_friend_balances() once per group the caller is in and once for the
 -- total, and the insert policy called it again for every settlement written: 145 calls for a payment

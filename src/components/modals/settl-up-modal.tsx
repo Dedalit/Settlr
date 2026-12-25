@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
 import { CheckCircle2, Circle, HandCoins, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { createSaveAttempt, saveOnce } from "@/lib/save-attempt"
 
 export interface SettlTarget {
   id: number
@@ -19,16 +20,21 @@ interface SettlUpModalProps {
   groupId?: number | null
   targets: SettlTarget[]
   onCompleted?: () => void
+  // Refused, or no answer: it may have been recorded anyway, or the balance shown is out of date.
+  onFailed?: () => void
 }
 
-export function SettlUpModal({ open, onClose, groupId, targets, onCompleted }: SettlUpModalProps) {
+export function SettlUpModal({ open, onClose, groupId, targets, onCompleted, onFailed }: SettlUpModalProps) {
   const [selected, setSelected] = React.useState(0)
   const [submitting, setSubmitting] = React.useState(false)
+  // One payment per opening, also when another person is chosen after a failure.
+  const [attempt, setAttempt] = React.useState(createSaveAttempt)
 
   React.useEffect(() => {
     if (open) {
       setSelected(0)
       setSubmitting(false)
+      setAttempt(createSaveAttempt())
     }
   }, [open])
 
@@ -40,25 +46,22 @@ export function SettlUpModal({ open, onClose, groupId, targets, onCompleted }: S
     if (!active || submitting) return
     setSubmitting(true)
     try {
-      const res = await fetch("/api/settlements", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          groupId: groupId ?? null,
-          payeeId: active.id,
-          amount: active.amount,
-          note: null,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (res.ok && data.success) {
+      const data = await saveOnce(
+        attempt,
+        "/api/settlements",
+        { groupId: groupId ?? null, payeeId: active.id, amount: active.amount, note: null },
+        { version: `Your payment with ${active.name}`, noun: "payment", done: "recorded" }
+      )
+      if (data.success) {
         onCompleted?.()
         onClose()
       } else {
         window.alert(data.message ?? "Couldn't complete the settlement. Please try again.")
+        onFailed?.()
       }
     } catch {
       window.alert("Couldn't complete the settlement. Please try again.")
+      onFailed?.()
     } finally {
       setSubmitting(false)
     }
