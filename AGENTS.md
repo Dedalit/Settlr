@@ -108,7 +108,7 @@ if (!userData) return Astro.redirect('/auth/signin');
 </Layout>
 ```
 
-The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). Page components load their data from `/api/*` after hydration; no React island talks to Supabase directly. Recharts lives only in `dashboard-chart.tsx`, which `dashboard.tsx` loads with `React.lazy` — don't import `recharts` statically from a page component.
+The actual UI lives in React page components under `src/components/pages/` (`groups.tsx`, `friends.tsx`, `settls.tsx`, `activity.tsx`, `dashboard.tsx`, `group-page.tsx`, `friend-page.tsx`). `DashboardLayout` also exports a `PageHeader` helper that accepts an optional `actions` slot (buttons rendered to the right of the title — prefer this over placing action buttons elsewhere). Page components load their data from `/api/*` after hydration; no React island talks to Supabase directly. Recharts lives only in `dashboard-chart.tsx`, which `dashboard.tsx` loads with `import()` (not `React.lazy`: its Suspense fallback stays for at least 300 ms) — don't import `recharts` statically from a page component.
 
 ## Appearance & theming
 
