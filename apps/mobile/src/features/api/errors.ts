@@ -66,7 +66,7 @@ export function messageFor(code: ErrorCode, status: number | null, serverMessage
 
 export class ApiError extends Error {
   readonly code: ErrorCode;
-  /** HTTP status, or null when no response arrived. */
+  /** HTTP status, or null when no complete response arrived. */
   readonly status: number | null;
 
   constructor(code: ErrorCode, status: number | null, message: string, options?: { cause?: unknown }) {

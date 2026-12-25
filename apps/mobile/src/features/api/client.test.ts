@@ -379,4 +379,140 @@ describe('createApiClient', () => {
     });
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  describe('while the body arrives', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    /** A server that has sent its headers; the test decides what happens to the body. */
+    function streaming(status = 200) {
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      const respond = ({ init }: FetchCall) => {
+        const stream = new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) });
+        // Like fetch: aborting the request also ends the body.
+        init.signal?.addEventListener('abort', () => body.error(new Error('aborted')));
+        // Not a real Response: the one in the test environment doesn't support streams.
+        const text = async () => {
+          const reader = stream.getReader();
+          const decoder = new TextDecoder();
+          let read = '';
+          for (let part = await reader.read(); !part.done; part = await reader.read()) {
+            read += decoder.decode(part.value, { stream: true });
+          }
+          return read;
+        };
+        return { status, ok: status >= 200 && status < 300, body: stream, text } as unknown as Response;
+      };
+      return {
+        respond,
+        send: (bytes: string | Uint8Array) =>
+          body.enqueue(typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes),
+        end: () => body.close(),
+        drop: () => body.error(new TypeError('The network connection was lost.')),
+      };
+    }
+
+    function watch(promise: Promise<unknown>) {
+      const settled = jest.fn();
+      promise.then(settled, settled);
+      return settled;
+    }
+
+    it('times out when the body stalls, 15 seconds after the last piece', async () => {
+      const server = streaming();
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = catchError(client.post('/api/expenses', {}));
+      const settled = watch(result);
+      await jest.advanceTimersByTimeAsync(4_000);
+      server.send('{"success":');
+      await jest.advanceTimersByTimeAsync(14_999);
+      expect(settled).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalled();
+      await expect(result).resolves.toMatchObject({ code: 'timeout', status: null, retryable: true });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('times out when nothing follows the headers', async () => {
+      const server = streaming();
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = catchError(client.get('/api/groups'));
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(result).resolves.toMatchObject({ code: 'timeout' });
+    });
+
+    it('lets a slow download that keeps going finish, and joins split characters', async () => {
+      const server = streaming();
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = client.get('/api/groups/1');
+      const bytes = new TextEncoder().encode('{"name":"Café 🧾"}');
+      for (const byte of bytes) {
+        await jest.advanceTimersByTimeAsync(10_000);
+        server.send(Uint8Array.of(byte));
+      }
+      server.end();
+      await expect(result).resolves.toEqual({ name: 'Café 🧾' });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('reports a dropped connection as a network error, not as an empty success', async () => {
+      const server = streaming();
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = catchError(client.post('/api/expenses', {}));
+      await jest.advanceTimersByTimeAsync(0);
+      server.send('{"success":');
+      server.drop();
+      await expect(result).resolves.toMatchObject({ code: 'network', status: null });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('can still be cancelled by the caller, and removes its listener', async () => {
+      const server = streaming();
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const controller = new AbortController();
+      const add = jest.spyOn(controller.signal, 'addEventListener');
+      const remove = jest.spyOn(controller.signal, 'removeEventListener');
+      const result = catchError(client.get('/api/groups', { signal: controller.signal }));
+      await jest.advanceTimersByTimeAsync(1_000);
+      controller.abort();
+      await expect(result).resolves.toMatchObject({ code: 'aborted' });
+      expect(remove.mock.calls).toEqual(add.mock.calls);
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+      [400, 'validation_failed'],
+      [426, 'update_required'],
+      [500, 'server_error'],
+    ])('keeps the meaning of a %i whose body never completes', async (status, code) => {
+      const server = streaming(status);
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = catchError(client.get('/api/groups'));
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(result).resolves.toMatchObject({ code, status });
+    });
+
+    it('still refreshes and retries when the body of a 401 is lost', async () => {
+      const server = streaming(401);
+      const { fetch, calls } = fakeFetch(server.respond, () => jsonResponse(200, { groups: [] }));
+      const { client, refreshSession } = setup({ fetch });
+      const result = client.get('/api/groups');
+      await jest.advanceTimersByTimeAsync(0);
+      server.drop();
+      await expect(result).resolves.toEqual({ groups: [] });
+      expect(refreshSession).toHaveBeenCalledTimes(1);
+      expect(header(calls[1], 'Authorization')).toBe('Bearer token-2');
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('returns undefined for an empty streamed success', async () => {
+      const server = streaming(204);
+      const { client } = setup({ fetch: fakeFetch(server.respond).fetch });
+      const result = client.delete('/api/friendships/1');
+      await jest.advanceTimersByTimeAsync(0);
+      server.end();
+      await expect(result).resolves.toBeUndefined();
+    });
+  });
 });
