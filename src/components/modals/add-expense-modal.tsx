@@ -8,6 +8,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Segmented } from "@/components/modals/segmented"
 import { CheckCircle2, Circle, Receipt } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { createSaveAttempt, saveOnce } from "@/lib/save-attempt"
 import { FULL_PERCENT, equalShares, percentageShares, splitEvenly } from "@/lib/split"
 
 export interface MemberOption {
@@ -41,6 +42,7 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
   const [percentages, setPercentages] = React.useState<Record<number, string>>({})
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [attempt, setAttempt] = React.useState(createSaveAttempt)
 
   React.useEffect(() => {
     if (!open) return
@@ -54,6 +56,16 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
     setSubmitting(false)
     setError(null)
   }, [open, members])
+
+  React.useEffect(() => {
+    if (open) setAttempt(createSaveAttempt())
+  }, [open])
+
+  // An expense whose answer never came may be saved: the page behind has to show it.
+  const close = () => {
+    if (attempt.unconfirmed.length > 0) onCreated?.()
+    onClose()
+  }
 
   const toggleMember = (id: number) => {
     setSplitMemberIds((prev) => {
@@ -141,10 +153,10 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
     setSubmitting(true)
     setError(null)
     try {
-      const res = await fetch("/api/expenses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await saveOnce(
+        attempt,
+        "/api/expenses",
+        {
           ...(groupId != null ? { groupId } : {}),
           ...(friendId != null ? { friendId } : {}),
           description: title.trim(),
@@ -153,10 +165,10 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
           imgUrl: null,
           paidByUserId: payerId,
           splits,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok || !data.success) {
+        },
+        { version: `“${title.trim()}” for €${total.toFixed(2)}`, noun: "expense", done: "added" }
+      )
+      if (!data.success) {
         throw new Error(data.message || "Could not add the expense.")
       }
       setTitle("")
@@ -174,7 +186,7 @@ export function AddExpenseModal({ open, onClose, groupId, friendId, members, onC
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Add expense">
+    <Modal open={open} onClose={close} title="Add expense">
       <form onSubmit={handleSubmit} className="space-y-5">
         <Field>
           <FieldLabel className="text-foreground">Title</FieldLabel>
