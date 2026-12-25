@@ -12,7 +12,8 @@ const URL_ = 'https://project.supabase.co';
 const KEY = sessionStorageKey(URL_);
 const NOW = Date.UTC(2026, 11, 25, 12);
 
-type Server = 'ok' | 'offline' | 'hang' | 'refuse' | 'down';
+/** `lost`: the server does its work, but the answer never arrives. */
+type Server = 'ok' | 'offline' | 'hang' | 'refuse' | 'down' | 'busy' | 'portal' | 'lost';
 
 /** A token with the claims auth-js reads. */
 function jwt(person: string, n: number): string {
@@ -37,7 +38,8 @@ function start(stored: string | null, server: Server) {
   const store = new Map<string, string>(stored === null ? [] : [[KEY, stored]]);
   const net = { server };
   const requests: string[] = [];
-  let refreshes = 0;
+  /** The number of each person's refresh token that is valid now. */
+  const active = new Map<string, number>();
 
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
@@ -48,11 +50,24 @@ function start(stored: string | null, server: Server) {
     }
     const answer = (status: number, body: unknown) =>
       ({ ok: status < 300, status, statusText: '', headers: new Headers(), text: async () => JSON.stringify(body) }) as Response;
+    if (net.server === 'portal') {
+      return { ok: true, status: 200, statusText: '', headers: new Headers(), text: async () => '<html>Log in</html>' } as Response;
+    }
+    if (net.server === 'busy') return answer(429, { error_code: 'over_request_rate_limit', msg: 'Slow down' });
     if (net.server === 'down') return answer(503, { msg: 'down' });
     const body = JSON.parse(String(init?.body ?? '{}')) as { refresh_token?: string; email?: string };
     if (url.includes('refresh_token')) {
-      if (net.server === 'refuse') return answer(400, { error_code: 'refresh_token_not_found', msg: 'Not found' });
-      return answer(200, session(body.refresh_token!.split('-')[1]!, 3600, ++refreshes));
+      const refused = () => answer(400, { error_code: 'refresh_token_not_found', msg: 'Not found' });
+      if (net.server === 'refuse') return refused();
+      // Supabase's rule: a token works once, and the one before the current one gives the current
+      // one again, for when an answer got lost. (https://supabase.com/docs/guides/auth/sessions)
+      const [, person = '', used] = body.refresh_token!.split('-');
+      const current = active.get(person) ?? 0;
+      if (Number(used) !== current && Number(used) !== current - 1) return refused();
+      const next = Number(used) + 1;
+      active.set(person, next);
+      if (net.server === 'lost') throw new TypeError('Network connection lost');
+      return answer(200, session(person, 3600, next));
     }
     if (url.includes('grant_type=password')) return answer(200, session(body.email!.split('@')[0]!, 3600));
     return answer(204, {});
@@ -125,7 +140,7 @@ it('can read a session that supabase-js stored', async () => {
   expect(parseStoredSession(store.get(KEY)!)).toMatchObject({ refresh_token: 'refresh-alice-0', user: { id: 'alice' } });
 });
 
-it.each<Server>(['offline', 'hang', 'down'])('opens with an expired session and stays open (%s)', async (server) => {
+it.each<Server>(['offline', 'hang', 'down', 'busy', 'portal'])('opens with an expired session and stays open (%s)', async (server) => {
   const { seen, people, store } = start(expired(), server);
   await settle();
   expect(seen).toMatchObject({ person: 'alice', loaded: true });
@@ -143,6 +158,16 @@ it('gets a new token as soon as the connection is back, without a cooldown', asy
   await settle();
   expect(await waiting).toBe(jwt('alice', 1));
   expect(seen.token).toBe(1);
+});
+
+it('keeps the session when the server renewed it but the answer got lost', async () => {
+  const { net, seen, people, tokens } = start(expired(), 'lost');
+  await settle(25_000);
+  net.server = 'ok';
+  await settle(10_000);
+  expect(people).toEqual(['alice']);
+  expect(seen.signedOut).toBe(0);
+  expect(await tokens.get()).toBe(jwt('alice', 1));
 });
 
 it('never gives out an expired token: requests fail as offline, and that is remembered once', async () => {

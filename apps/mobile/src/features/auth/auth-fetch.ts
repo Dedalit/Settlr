@@ -12,8 +12,8 @@
 export const AUTH_TIMEOUT_MS = 10_000;
 /** Signing out waits at most this long for a refresh (the server is then told which session ended). */
 export const ENDING_TIMEOUT_MS = 3_000;
-/** Waits between attempts; the last one repeats. Coming online or to the foreground skips the wait. */
-export const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 10_000];
+/** Waits between attempts, at first as short as auth-js's own; the last one repeats. Coming online or to the foreground skips the wait. */
+export const RETRY_DELAYS_MS = [200, 500, 1_000, 2_000, 4_000, 10_000];
 
 type Fetch = typeof fetch;
 
