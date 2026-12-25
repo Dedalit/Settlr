@@ -37,14 +37,19 @@ export async function startWorker({ supabase, port = 0, dist = paths.dist, log =
   // The adapter writes the resolved wrangler config next to the bundle.
   const config = JSON.parse(fs.readFileSync(path.join(server, "wrangler.json"), "utf8"));
 
-  /** What the Worker sent out, for tests. */
-  const state = { calls: [], expo: [], unexpected: [] };
+  /**
+   * What the Worker sent out, for tests. `answerExpo` (messages => Response, or nothing for the usual
+   * "ok") lets a test make Expo slow or fail; throwing drops the connection.
+   */
+  const state = { calls: [], expo: [], unexpected: [], answerExpo: null };
 
   async function answer(request, url) {
     if (url.host === "exp.host") {
       const body = await request.json();
       const messages = Array.isArray(body) ? body : [body];
-      state.expo.push({ headers: Object.fromEntries(request.headers), body: messages });
+      state.expo.push({ at: Date.now(), headers: Object.fromEntries(request.headers), body: messages });
+      const custom = await state.answerExpo?.(messages);
+      if (custom) return custom;
       for (const m of messages) log(`push to ${m.to}: ${m.title ?? ""} | ${m.body ?? ""}`);
       return Response.json({ data: messages.map(() => ({ status: "ok", id: crypto.randomUUID() })) });
     }

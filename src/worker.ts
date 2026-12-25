@@ -4,12 +4,12 @@
 //
 // Locally: `pnpm dev`, then `curl "http://localhost:4321/cdn-cgi/local/scheduled"`.
 import astro from "@astrojs/cloudflare/entrypoints/server";
-import { deliverPendingPushes } from "./lib/push";
+import { sweepPendingPushes } from "./lib/push";
 
 export default {
   ...astro,
   async scheduled() {
-    const summary = await deliverPendingPushes();
+    const summary = await sweepPendingPushes();
     if (summary.claimed > 0) console.log("Push sweep:", JSON.stringify(summary));
   },
 };
